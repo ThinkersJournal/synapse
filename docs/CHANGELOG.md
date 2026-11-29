@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.276): cargo-deny-action pin moves within v2
+
+The CI workflow pins EmbarkStudios/cargo-deny-action to a newer commit of the same v2 tag (.github/workflows/ci_cd.yml, one line). CI only; no source, manifest or API change; no change for a user.
+
+— lane: pm-assist (fragment written at the gate: the dependabot PR carried none)
+
 ### Changed (rc.275): three cargo patch updates (Cargo.lock only)
 
 Lockfile-only: dependabot's cargo-minor-patch group moves `clap` 4.6.9 to 4.6.10 (with `clap_builder` 4.6.7 to 4.6.10), `sha2` 0.11.1 to 0.11.2 and `toml` 1.2.2 to 1.2.3 (with `toml_parser` 1.1.6 to 1.1.7). No manifest, source or API change; CI builds and tests the workspace green on this head. No change for a user.
