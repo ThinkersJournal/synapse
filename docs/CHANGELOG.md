@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.275): three cargo patch updates (Cargo.lock only)
+
+Lockfile-only: dependabot's cargo-minor-patch group moves `clap` 4.6.9 to 4.6.10 (with `clap_builder` 4.6.7 to 4.6.10), `sha2` 0.11.1 to 0.11.2 and `toml` 1.2.2 to 1.2.3 (with `toml_parser` 1.1.6 to 1.1.7). No manifest, source or API change; CI builds and tests the workspace green on this head. No change for a user.
+
+— lane: pm-assist (fragment written at the gate: the dependabot PR carried none)
+
+### Changed (rc.274): configurant 0.7.2 to 0.8.6
+
+`synapsed` now depends on configurant 0.8 (was 0.7), taking every release from 0.7.3 to 0.8.6, including the 0.8.0
+persistant 0.17 line. synapsed uses only `Loader`, `Origin` and `Schema` (`crates/synapsed/src/settings.rs`), and none of
+the 0.8.x changelog entries touch those; CI builds and tests the workspace green on this head. No change for a user.
+
+— lane: synapse
+
 ### Fixed (rc.273): H1 redeliver request made before any mail is written is no longer lost (ROADMAP row 56)
 
 The redeliver request was consumed on the first poll tick even when this process had written nothing, so a request that landed before the first mail (agentlife probe on rc.271: 2.1 s before the first prompt, mail written afterwards) did nothing. It now stays pending until there is an unacked written message, then rewrites it once. Red test `a_redeliver_request_made_before_any_write_acts_on_the_first_message` failed (1 write, expected 2) before the change and passes after. Not shown: that this alone makes the mail first-turn in a real session; that needs a re-probe.
