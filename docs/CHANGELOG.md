@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Fixed (rc.279): sha2 0.11.2 -> 0.11.3, lock only
+
+Lock-only bump of sha2 to 0.11.3 so the dependency stays on its latest release; no manifest or source change. `cargo audit` then reports only the acknowledged chrono 0543 and pin-utils 0441 entries.
+
 ### Changed (rc.278): rmcp 3.12.0 with default features off; chrono no longer comes from rmcp
 
 The four `rmcp` dependencies (`synapse-claude-channel` and `synapse-mcp-server`, normal and dev) now take rmcp 3.12.0 with

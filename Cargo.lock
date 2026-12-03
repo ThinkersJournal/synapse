@@ -3572,9 +3572,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -4004,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "synapse"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4075,7 +4075,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-agent"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "genai",
  "serde_json",
@@ -4090,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-claude-channel"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -4105,7 +4105,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mailbox-persistant"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "chrono",
  "persistant",
@@ -4121,7 +4121,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mcp-server"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -4141,7 +4141,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-security"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "chrono",
  "serde_json",
@@ -4151,7 +4151,7 @@ dependencies = [
 
 [[package]]
 name = "synapsectl"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "chrono",
  "clap",
@@ -4167,7 +4167,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4189,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed-client"
-version = "6.0.0-rc.278"
+version = "6.0.0-rc.279"
 dependencies = [
  "base64 0.23.1",
  "chrono",
