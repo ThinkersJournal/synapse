@@ -5,14 +5,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, TimeZone, Utc};
 use synapse::security_events::{
     Alert, AlertConfig, AlertPolicy, SecurityEvent, SecurityEventKind, SecuritySink,
 };
+use synapse::time::Timestamp;
 use synapse_security::{AlertSink, AlertTransport, FanoutSink, FileSink, StderrSink};
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    "2026-10-07T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 fn event(kind: SecurityEventKind, subject: &str) -> SecurityEvent {

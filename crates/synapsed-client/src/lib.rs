@@ -34,13 +34,13 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use synapse::certificate::chain_to_pem;
 use synapse::keystore::{KeystoreError, check_owner_only, load_role};
 use synapse::roles::sign_claim_for;
 use synapse::security_events::SecurityEventKind;
+use synapse::time::Timestamp;
 
 use crate::timeout::Estimator;
 
@@ -195,7 +195,7 @@ pub struct Daemon {
     home: PathBuf,
     addr: String,
     instance_id: String,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     /// How long the daemon has been taking to answer; sets how long the next probe and call wait
     /// (`docs/CLIENT_TIMEOUTS_DESIGN.md` R3).
     estimator: Mutex<Estimator>,
@@ -326,7 +326,7 @@ impl Daemon {
     fn new(
         http: reqwest::blocking::Client,
         home: &Path,
-        (announce, started_at): (Announce, DateTime<Utc>),
+        (announce, started_at): (Announce, Timestamp),
         estimator: Mutex<Estimator>,
     ) -> Daemon {
         Daemon {
@@ -371,10 +371,11 @@ impl Daemon {
     }
 
     fn claim_session(&self, role: &str) -> Result<Cached, MailError> {
-        let identity = load_role(&self.home, role, Utc::now())?;
+        let identity = load_role(&self.home, role, Timestamp::now())?;
         let nonce = random_bytes::<16>()?;
         // M3 refuses claims signed at or before the daemon's start.
-        let signed_at = Utc::now().max(self.started_at + chrono::Duration::seconds(1));
+        let signed_at =
+            Timestamp::now().max(self.started_at + synapse::time::SignedDuration::from_secs(1));
         let req = sign_claim_for(&identity, &self.instance_id, nonce, signed_at)
             .map_err(|e| MailError::Usage(format!("cannot sign the claim: {e}")))?;
         let body = json!({
@@ -533,10 +534,11 @@ impl Daemon {
         expected_revision: u64,
         body_hash: &str,
     ) -> Result<Value, MailError> {
-        let identity = load_role(&self.home, role, Utc::now())?;
+        let identity = load_role(&self.home, role, Timestamp::now())?;
         let nonce = hex(&random_bytes::<16>()?);
         // The daemon refuses a signature dated before its own start, as it does a claim.
-        let signed_at = Utc::now().max(self.started_at + chrono::Duration::seconds(1));
+        let signed_at =
+            Timestamp::now().max(self.started_at + synapse::time::SignedDuration::from_secs(1));
         let text = synapse::state::signing_text(&synapse::state::SignedWrite {
             signer: &identity.global_id,
             audience: &self.instance_id,
@@ -739,7 +741,7 @@ fn seed_estimator(home: &Path) -> Estimator {
     struct Seen {
         smoothed_ms: u64,
         deviation_ms: u64,
-        at: DateTime<Utc>,
+        at: Timestamp,
     }
     let path = announce_dir(home).join(LATENCY_FILE);
     let Ok(text) = std::fs::read_to_string(path) else {
@@ -748,8 +750,10 @@ fn seed_estimator(home: &Path) -> Estimator {
     let Ok(seen) = serde_json::from_str::<Seen>(&text) else {
         return Estimator::new();
     };
-    let age = Utc::now() - seen.at;
-    if age > chrono::Duration::seconds(60) || age < chrono::Duration::seconds(-60) {
+    let age = Timestamp::now() - seen.at;
+    if age > synapse::time::SignedDuration::from_secs(60)
+        || age < synapse::time::SignedDuration::from_secs(-60)
+    {
         return Estimator::new();
     }
     Estimator::seeded(
@@ -763,7 +767,7 @@ pub const LATENCY_FILE: &str = "synapsed-latency.json";
 
 /// Where `locate` ended.
 enum Located {
-    Found((Announce, DateTime<Utc>)),
+    Found((Announce, Timestamp)),
     /// No live daemon answered: none announced, or a squatter, or nothing.
     Nothing,
     /// The announce file names a live pid that did not answer within the ceiling.
@@ -840,7 +844,7 @@ enum Answer {
     /// The listener answered without a valid proof of the announced instance id.
     Unproven(String),
     /// The real daemon, and its start time.
-    Proven(Announce, DateTime<Utc>),
+    Proven(Announce, Timestamp),
 }
 
 /// The first listener in this command that failed the proof. It is warned about, and recorded as a
@@ -849,7 +853,7 @@ enum Answer {
 struct Squat(Option<String>);
 
 impl Squat {
-    fn check(&mut self, home: &Path, answer: Answer) -> Option<(Announce, DateTime<Utc>)> {
+    fn check(&mut self, home: &Path, answer: Answer) -> Option<(Announce, Timestamp)> {
         match answer {
             Answer::Proven(announce, started_at) => Some((announce, started_at)),
             Answer::Unproven(addr) => {
@@ -1023,7 +1027,7 @@ fn daemon_alive(_pid: u32) -> bool {
 enum Health {
     Silent,
     Unproven,
-    Proven(DateTime<Utc>),
+    Proven(Timestamp),
 }
 
 /// Ask the announced address for health with `challenge`, and check the reply's `proof`:

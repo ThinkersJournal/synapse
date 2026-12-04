@@ -66,6 +66,11 @@ impl Timestamp {
         self.nanos().rem_euclid(1_000_000_000) as u32
     }
 
+    /// The instant without its fraction of a second, rounded down.
+    pub fn trunc_secs(self) -> Self {
+        Self::from_secs(self.secs()).unwrap_or(self)
+    }
+
     fn nanos(self) -> i128 {
         self.0.as_nanosecond()
     }
@@ -106,8 +111,8 @@ impl Timestamp {
         let digits = match fraction {
             Fraction::Digits(n) => n,
             Fraction::Auto if nanos == 0 => 0,
-            Fraction::Auto if nanos % 1_000_000 == 0 => 3,
-            Fraction::Auto if nanos % 1_000 == 0 => 6,
+            Fraction::Auto if nanos.is_multiple_of(1_000_000) => 3,
+            Fraction::Auto if nanos.is_multiple_of(1_000) => 6,
             Fraction::Auto => 9,
         };
         let mut fraction = String::new();
@@ -171,13 +176,13 @@ impl From<jiff::Timestamp> for Timestamp {
 impl From<std::time::SystemTime> for Timestamp {
     /// Saturates at the ends of the range.
     fn from(at: std::time::SystemTime) -> Self {
-        Self(jiff::Timestamp::try_from(at).unwrap_or(
-            if at < std::time::SystemTime::UNIX_EPOCH {
+        Self(
+            jiff::Timestamp::try_from(at).unwrap_or(if at < std::time::SystemTime::UNIX_EPOCH {
                 jiff::Timestamp::MIN
             } else {
                 jiff::Timestamp::MAX
-            },
-        ))
+            }),
+        )
     }
 }
 
@@ -246,7 +251,10 @@ mod tests {
             assert_eq!(t.to_rfc3339(), text.replace('Z', "+00:00"));
             assert_eq!(t.to_string(), text.replace('T', " ").replace('Z', " UTC"));
             assert_eq!(format!("{t:?}"), text);
-            assert_eq!(serde_json::from_str::<Timestamp>(&format!("\"{text}\"")).unwrap(), t);
+            assert_eq!(
+                serde_json::from_str::<Timestamp>(&format!("\"{text}\"")).unwrap(),
+                t
+            );
             assert_eq!(text.replace('Z', "+00:00").parse::<Timestamp>().unwrap(), t);
             assert_eq!((t.secs(), t.subsec_nanos()), (secs, nanos));
         }
@@ -257,8 +265,14 @@ mod tests {
     fn every_form_matches_chrono() {
         use chrono::SecondsFormat::{Micros, Millis, Secs};
         for (secs, nanos, _) in PINNED {
-            let (t, c) = (at(secs, nanos), chrono::DateTime::from_timestamp(secs, nanos).unwrap());
-            assert_eq!(serde_json::to_string(&t).unwrap(), serde_json::to_string(&c).unwrap());
+            let (t, c) = (
+                at(secs, nanos),
+                chrono::DateTime::from_timestamp(secs, nanos).unwrap(),
+            );
+            assert_eq!(
+                serde_json::to_string(&t).unwrap(),
+                serde_json::to_string(&c).unwrap()
+            );
             assert_eq!(t.to_string(), c.to_string());
             assert_eq!(format!("{t:?}"), format!("{c:?}"));
             assert_eq!(t.to_rfc3339(), c.to_rfc3339());

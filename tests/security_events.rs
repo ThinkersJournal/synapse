@@ -4,38 +4,33 @@
 //! Every test pairs a negative control (the protection fires) with a positive control (a legitimate
 //! case is unaffected). Time is injected; nothing sleeps.
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use synapse::security_events::{
     AlertConfig, AlertPolicy, AlertReason, FailureLimiter, LimiterConfig, SecurityEvent,
     SecurityEventKind, Verdict, sanitize,
 };
+use synapse::time::{SignedDuration, Timestamp};
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    "2026-10-07T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
-fn secs(n: i64) -> Duration {
-    Duration::seconds(n)
+fn secs(n: i64) -> SignedDuration {
+    SignedDuration::from_secs(n)
 }
 
 fn limiter(max_keys: usize) -> FailureLimiter {
     FailureLimiter::new(LimiterConfig {
         free_failures: 5,
-        window: Duration::minutes(5),
+        window: SignedDuration::from_mins(5),
         base_delay: secs(1),
         max_delay: secs(60),
         lockout_after: 20,
-        lockout: Duration::minutes(15),
+        lockout: SignedDuration::from_mins(15),
         max_keys,
     })
 }
 
-fn event(
-    kind: SecurityEventKind,
-    surface: &str,
-    subject: &str,
-    at: DateTime<Utc>,
-) -> SecurityEvent {
+fn event(kind: SecurityEventKind, surface: &str, subject: &str, at: Timestamp) -> SecurityEvent {
     SecurityEvent::new(at, kind, surface, subject, None, "detail")
 }
 
@@ -124,7 +119,7 @@ fn limiter_locks_out_once_then_recovers() {
     assert_eq!(
         verdict,
         Verdict::Refuse {
-            until: now + Duration::minutes(15)
+            until: now + SignedDuration::from_mins(15)
         }
     );
     assert!(locked);
@@ -139,7 +134,7 @@ fn limiter_locks_out_once_then_recovers() {
     ));
     assert_eq!(newly, 1, "newly_locked is true exactly once");
     // Positive control: after the lockout passes the key is allowed again, with a fresh budget.
-    let after = now + Duration::minutes(15);
+    let after = now + SignedDuration::from_mins(15);
     assert_eq!(l.check("A", after), Verdict::Allow);
     assert_eq!(l.record_failure("A", after), (Verdict::Allow, false));
 }
@@ -161,7 +156,7 @@ fn limiter_failures_outside_the_window_stop_counting() {
     );
     // Positive control: once the first five are older than the window, the next one is free.
     assert_eq!(
-        l.record_failure("old", now + Duration::minutes(6)),
+        l.record_failure("old", now + SignedDuration::from_mins(6)),
         (Verdict::Allow, false)
     );
 }
@@ -188,11 +183,11 @@ fn limiter_success_resets_the_key() {
 fn limiter_is_bounded_and_evicts_the_oldest_failure() {
     let l = FailureLimiter::new(LimiterConfig {
         free_failures: 1,
-        window: Duration::minutes(5),
+        window: SignedDuration::from_mins(5),
         base_delay: secs(1),
         max_delay: secs(60),
         lockout_after: 20,
-        lockout: Duration::minutes(15),
+        lockout: SignedDuration::from_mins(15),
         max_keys: 3,
     });
     let now = t0();
@@ -228,11 +223,11 @@ fn limiter_is_bounded_and_evicts_the_oldest_failure() {
 fn a_flood_of_new_keys_cannot_evict_a_lockout() {
     let l = FailureLimiter::new(LimiterConfig {
         free_failures: 1,
-        window: Duration::minutes(5),
+        window: SignedDuration::from_mins(5),
         base_delay: secs(1),
         max_delay: secs(60),
         lockout_after: 3,
-        lockout: Duration::minutes(15),
+        lockout: SignedDuration::from_mins(15),
         max_keys: 3,
     });
     let now = t0();
@@ -254,7 +249,7 @@ fn a_flood_of_new_keys_cannot_evict_a_lockout() {
     );
     // Positive control: the lockout still ends on time.
     assert_eq!(
-        l.check("attacker", now + Duration::minutes(16)),
+        l.check("attacker", now + SignedDuration::from_mins(16)),
         Verdict::Allow
     );
 }
@@ -348,7 +343,7 @@ fn alert_policy_immediate_kinds_alert_and_threshold_kinds_wait() {
             SecurityEventKind::AuthFailure,
             "synapsed/bearer",
             "key-1",
-            t0() + Duration::minutes(i * 2),
+            t0() + SignedDuration::from_mins(i * 2),
         );
         assert!(slow.observe(&e).is_none());
     }
@@ -364,7 +359,7 @@ fn alert_policy_coalesces_a_flood_into_one_alert_and_one_digest() {
             SecurityEventKind::AuthFailure,
             "synapsed/bearer",
             "key-1",
-            t0() + Duration::milliseconds(i),
+            t0() + SignedDuration::from_millis(i),
         );
         alerts.extend(policy.observe(&e));
     }
@@ -372,23 +367,31 @@ fn alert_policy_coalesces_a_flood_into_one_alert_and_one_digest() {
     assert_eq!(alerts.len(), 1);
     assert_eq!(alerts[0].reason, AlertReason::Threshold);
     // Nothing is due before the coalescing period has passed.
-    assert!(policy.flush(t0() + Duration::minutes(14)).is_empty());
+    assert!(
+        policy
+            .flush(t0() + SignedDuration::from_mins(14))
+            .is_empty()
+    );
     // Then one digest, counting the events that were held (the 11th through the 100th).
-    let digests = policy.flush(t0() + Duration::minutes(15) + secs(1));
+    let digests = policy.flush(t0() + SignedDuration::from_mins(15) + secs(1));
     assert_eq!(digests.len(), 1);
     assert_eq!(digests[0].reason, AlertReason::Digest);
     assert_eq!(digests[0].kind, SecurityEventKind::AuthFailure);
     assert_eq!(digests[0].surface, "synapsed/bearer");
     assert_eq!(digests[0].count, 90);
     // The digest is not repeated.
-    assert!(policy.flush(t0() + Duration::minutes(40)).is_empty());
+    assert!(
+        policy
+            .flush(t0() + SignedDuration::from_mins(40))
+            .is_empty()
+    );
 
     // Positive control: a different (kind, surface) is not held by this pair's coalescing.
     let other = policy.observe(&event(
         SecurityEventKind::NewClient,
         "public/mcp",
         "c",
-        t0() + Duration::minutes(16),
+        t0() + SignedDuration::from_mins(16),
     ));
     assert!(other.is_some());
     // Positive control: after the period an alert flows again.
@@ -409,7 +412,7 @@ fn alert_policy_coalesces_a_flood_into_one_alert_and_one_digest() {
                 SecurityEventKind::Config,
                 "s",
                 "u",
-                t0() + Duration::minutes(16)
+                t0() + SignedDuration::from_mins(16)
             ))
             .is_some()
     );
@@ -434,7 +437,7 @@ fn gate_holds_back_a_repeat_within_the_interval_and_reports_the_count_later() {
             k,
             "transport/knock",
             "d",
-            t0() + Duration::milliseconds(999)
+            t0() + SignedDuration::from_millis(999)
         ),
         None
     );
@@ -466,7 +469,7 @@ fn gate_keys_on_kind_and_surface_never_on_subject() {
 
 #[test]
 fn a_zero_interval_gate_passes_everything() {
-    let gate = EventGate::new(Duration::zero());
+    let gate = EventGate::new(SignedDuration::ZERO);
     let k = SecurityEventKind::ReplayRefused;
     for _ in 0..3 {
         assert_eq!(
@@ -482,11 +485,11 @@ fn a_zero_interval_gate_passes_everything() {
 fn reserving(lockout_after: u32, max_keys: usize) -> FailureLimiter {
     FailureLimiter::new(LimiterConfig {
         free_failures: 1,
-        window: Duration::minutes(5),
+        window: SignedDuration::from_mins(5),
         base_delay: secs(1),
         max_delay: secs(60),
         lockout_after,
-        lockout: Duration::minutes(15),
+        lockout: SignedDuration::from_mins(15),
         max_keys,
     })
 }
@@ -518,7 +521,7 @@ fn a_locked_key_reserves_nothing_until_its_lockout_ends() {
     // Negative control: locked.
     assert!(!l.try_reserve("alice", now + secs(1)));
     // Positive control: the lockout ends on time.
-    assert!(l.try_reserve("alice", now + Duration::minutes(15)));
+    assert!(l.try_reserve("alice", now + SignedDuration::from_mins(15)));
 }
 
 #[test]

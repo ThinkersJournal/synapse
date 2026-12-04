@@ -12,7 +12,9 @@ use synapse::keystore::Keystore;
 use synapsed::{Daemon, DaemonConfig};
 use synapsed_client::Daemon as Client;
 
-async fn serve(ttl: chrono::Duration) -> (tempfile::TempDir, tokio::sync::oneshot::Sender<()>) {
+async fn serve(
+    ttl: synapse::time::SignedDuration,
+) -> (tempfile::TempDir, tokio::sync::oneshot::Sender<()>) {
     let home = tempfile::tempdir().unwrap();
     Keystore::init_account(home.path(), "acct").expect("init account");
     let cfg = DaemonConfig {
@@ -37,7 +39,7 @@ async fn serve(ttl: chrono::Duration) -> (tempfile::TempDir, tokio::sync::onesho
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_expired_session_is_claimed_again_and_a_used_one_is_not() {
-    let (home, stop) = serve(chrono::Duration::milliseconds(600)).await;
+    let (home, stop) = serve(synapse::time::SignedDuration::from_millis(600)).await;
     let path = home.path().to_path_buf();
     let outcome = std::thread::spawn(move || {
         let client = Client::connect(&path).expect("connect");

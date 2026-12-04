@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{DateTime, Duration, Utc};
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{MailConfig, MailStore, Mailbox, MemoryStore, RedbStore};
+use synapse::time::{SignedDuration, Timestamp};
 
 const ADDR: &str = "lane@acct";
 
@@ -27,9 +27,14 @@ fn fresh_path() -> PathBuf {
     dir.join("mailbox.redb")
 }
 
-fn mailbox(path: &std::path::Path, now: DateTime<Utc>) -> Mailbox<RedbStore> {
+fn mailbox(path: &std::path::Path, now: Timestamp) -> Mailbox<RedbStore> {
     let store = RedbStore::open(path).expect("open");
-    Mailbox::open(store, MailConfig::default(), now - Duration::seconds(1)).expect("mailbox")
+    Mailbox::open(
+        store,
+        MailConfig::default(),
+        now - SignedDuration::from_secs(1),
+    )
+    .expect("mailbox")
 }
 
 /// A tiny deterministic generator, so a failure replays.
@@ -56,7 +61,7 @@ fn fetch_agrees_with_the_memory_store_and_held_rows_track_leases() {
         let mut mem = Mailbox::open_volatile(
             MemoryStore::default(),
             MailConfig::default(),
-            suite::t0() - Duration::seconds(1),
+            suite::t0() - SignedDuration::from_secs(1),
         )
         .unwrap();
         let mut now = suite::t0();
@@ -77,7 +82,7 @@ fn fetch_agrees_with_the_memory_store_and_held_rows_track_leases() {
                 }
                 4..=6 => {
                     let max = 1 + rng.next(3) as usize;
-                    let lease = Duration::seconds(5 + rng.next(20) as i64);
+                    let lease = SignedDuration::from_secs(5 + rng.next(20) as i64);
                     let a = redb.fetch(ADDR, epoch_r, max, Some(lease), now).unwrap();
                     let b = mem.fetch(ADDR, epoch_m, max, Some(lease), now).unwrap();
                     let ids_a: Vec<_> = a
@@ -104,7 +109,7 @@ fn fetch_agrees_with_the_memory_store_and_held_rows_track_leases() {
                         }
                     }
                 }
-                8 => now += Duration::seconds(1 + rng.next(12) as i64),
+                8 => now += SignedDuration::from_secs(1 + rng.next(12) as i64),
                 _ => {
                     if rng.next(4) == 0 {
                         epoch_r = ids.claim(&mut redb, "lane", now);
@@ -257,7 +262,7 @@ fn fetch_skips_held_messages_without_decoding_them() {
         "only the one free message may be decoded, not the 90 held"
     );
     // Control: once their leases expire the held messages are candidates again, and are decoded.
-    let later = now + Duration::seconds(120);
+    let later = now + SignedDuration::from_secs(120);
     let before = mb.store().meta_decodes();
     mb.fetch(ADDR, epoch, 1, None, later).unwrap();
     assert_eq!(

@@ -2,10 +2,10 @@
 //! Migrating a redb mailbox to the PersistAnt SQLite store (board 229, adoption-fit gap 5): a
 //! mailbox with live leases, unacked mail, acked history, a dead set and several role epochs is
 //! copied, read back and compared, and what a client would see afterwards is checked by hand too.
-use chrono::Duration;
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::migrate::{MigrateError, copy_verified, dump};
 use synapse::mailbox::{MailConfig, MailError, MailStore, MailTxn, Mailbox, RedbStore};
+use synapse::time::SignedDuration;
 use synapse_mailbox_persistant::SqliteMailStore;
 
 const A: &str = "a@acct";
@@ -30,7 +30,7 @@ fn busy_redb(path: &std::path::Path) -> (u64, u64) {
     let mut mb = Mailbox::open(
         RedbStore::open(path).unwrap(),
         config,
-        suite::t0() - Duration::seconds(1),
+        suite::t0() - SignedDuration::from_secs(1),
     )
     .unwrap();
     let t0 = suite::t0();
@@ -52,10 +52,10 @@ fn busy_redb(path: &std::path::Path) -> (u64, u64) {
     mb.enqueue(suite::env("poison", DEAD, b"payload"), t0)
         .unwrap();
     for round in 0..3 {
-        let at = t0 + Duration::seconds(61 * round);
+        let at = t0 + SignedDuration::from_secs(61 * round);
         mb.fetch(DEAD, epoch_dead, 10, None, at).unwrap();
     }
-    let at = t0 + Duration::seconds(61 * 3);
+    let at = t0 + SignedDuration::from_secs(61 * 3);
     assert!(mb.fetch(DEAD, epoch_dead, 10, None, at).unwrap().is_empty());
     assert_eq!(mb.dead_letters(DEAD, epoch_dead).unwrap().len(), 1);
     let _ = epoch_b;
@@ -71,7 +71,7 @@ fn migrate_copies_rooms() {
         let mut mb = Mailbox::open(
             RedbStore::open(&redb_path).unwrap(),
             MailConfig::default(),
-            suite::t0() - Duration::seconds(1),
+            suite::t0() - SignedDuration::from_secs(1),
         )
         .unwrap();
         mb.create_room("lounge@acct", "pm@acct", suite::t0())
@@ -147,7 +147,7 @@ fn after_the_copy_the_mailbox_carries_on_from_where_it_was() {
     }
     let ids = suite::Ids::new();
     let t0 = suite::t0();
-    let later = t0 + Duration::seconds(10);
+    let later = t0 + SignedDuration::from_secs(10);
     let mut mb = Mailbox::open(
         SqliteMailStore::open(&sqlite_path).unwrap(),
         MailConfig::default(),
@@ -156,13 +156,13 @@ fn after_the_copy_the_mailbox_carries_on_from_where_it_was() {
     .expect("the migrated store is accepted as Machine");
 
     // The same role claiming again gets the next epoch, not a reissued one.
-    let epoch = ids.claim(&mut mb, "a", later + Duration::seconds(1));
+    let epoch = ids.claim(&mut mb, "a", later + SignedDuration::from_secs(1));
     assert!(epoch > epoch_a, "epoch {epoch} continues after {epoch_a}");
 
     // a1's lease (taken before the copy, by the old epoch) is voided by the takeover; a2..a4 and a1
     // are all deliverable, in order, and a0 (acked before) is not.
     let got = mb
-        .fetch(A, epoch, 10, None, later + Duration::seconds(2))
+        .fetch(A, epoch, 10, None, later + SignedDuration::from_secs(2))
         .unwrap();
     let delivered: Vec<_> = got.iter().map(|d| d.envelope.message_id.as_str()).collect();
     assert_eq!(delivered, ["a1", "a2", "a3", "a4"]);
@@ -215,20 +215,20 @@ fn a_lossy_destination_fails_verification() {
             &self,
             r: &str,
             i: &str,
-        ) -> Result<Option<chrono::DateTime<chrono::Utc>>, synapse::mailbox::StoreError> {
+        ) -> Result<Option<synapse::time::Timestamp>, synapse::mailbox::StoreError> {
             self.0.acked_at(r, i)
         }
         fn record_ack(
             &mut self,
             _: &str,
             _: &str,
-            _: chrono::DateTime<chrono::Utc>,
+            _: synapse::time::Timestamp,
         ) -> Result<(), synapse::mailbox::StoreError> {
             Ok(()) // the loss: an acked entry is silently not written
         }
         fn sweep_acked(
             &mut self,
-            b: chrono::DateTime<chrono::Utc>,
+            b: synapse::time::Timestamp,
         ) -> Result<usize, synapse::mailbox::StoreError> {
             self.0.sweep_acked(b)
         }
@@ -249,10 +249,8 @@ fn a_lossy_destination_fails_verification() {
         }
         fn all_acked(
             &self,
-        ) -> Result<
-            Vec<(String, String, chrono::DateTime<chrono::Utc>)>,
-            synapse::mailbox::StoreError,
-        > {
+        ) -> Result<Vec<(String, String, synapse::time::Timestamp)>, synapse::mailbox::StoreError>
+        {
             self.0.all_acked()
         }
         fn seq_counter(&self) -> Result<u64, synapse::mailbox::StoreError> {

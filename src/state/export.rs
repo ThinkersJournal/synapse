@@ -7,7 +7,7 @@
 //! `generated_at` in the header. Every free-text field is data and is escaped for Markdown.
 //! Nothing typed is rendered as a fact without the checker's observation beside it.
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use serde_json::json;
 
 use super::{Blocker, Condition, ConditionView, Derived, Record};
@@ -59,8 +59,8 @@ pub fn escape_cell(text: &str) -> String {
     out
 }
 
-fn age(from: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let minutes = (now - from).num_minutes().max(0);
+fn age(from: Timestamp, now: Timestamp) -> String {
+    let minutes = (now - from).as_mins().max(0);
     match minutes {
         0..=59 => format!("{minutes}m"),
         60..=2879 => format!("{}h", minutes / 60),
@@ -68,11 +68,7 @@ fn age(from: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-fn condition_text(
-    condition: &Condition,
-    view: Option<&ConditionView>,
-    now: DateTime<Utc>,
-) -> String {
+fn condition_text(condition: &Condition, view: Option<&ConditionView>, now: Timestamp) -> String {
     let op = name(&condition.op);
     let mut text = format!("{} {op}", condition.fact.as_str());
     if !condition.value.is_empty() {
@@ -102,7 +98,7 @@ fn condition_text(
     text
 }
 
-fn blocked_on(record: &Record, derived: &Derived, now: DateTime<Utc>) -> String {
+fn blocked_on(record: &Record, derived: &Derived, now: Timestamp) -> String {
     let parts: Vec<String> = record
         .blocked_on
         .iter()
@@ -127,7 +123,7 @@ fn blocked_on(record: &Record, derived: &Derived, now: DateTime<Utc>) -> String 
     text
 }
 
-fn verify(record: &Record, derived: &Derived, now: DateTime<Utc>) -> String {
+fn verify(record: &Record, derived: &Derived, now: Timestamp) -> String {
     if record.verify.is_empty() {
         return String::from("-");
     }
@@ -140,7 +136,7 @@ fn verify(record: &Record, derived: &Derived, now: DateTime<Utc>) -> String {
     escape_cell(&parts.join("; "))
 }
 
-fn last_verified(record: &Record, derived: &Derived, now: DateTime<Utc>) -> String {
+fn last_verified(record: &Record, derived: &Derived, now: Timestamp) -> String {
     let mut text = match (derived.last_verified, &derived.last_verified_by) {
         (Some(at), Some(by)) => format!("{} ago by {}", age(at, now), escape_cell(by)),
         (Some(at), None) => format!("{} ago", age(at, now)),
@@ -180,10 +176,10 @@ fn writes(derived: &Derived) -> String {
 /// The Markdown board. `generated_at` is the only wall-clock value in the body besides the ages,
 /// which are relative to it, so the same inputs and `generated_at` give the same bytes.
 #[must_use]
-pub fn render_markdown(views: &[View], generated_at: DateTime<Utc>) -> String {
+pub fn render_markdown(views: &[View], generated_at: Timestamp) -> String {
     let mut out = format!(
         "# Shared state\n\ngenerated_at: {}\n\n",
-        generated_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        generated_at.to_rfc3339_secs()
     );
     out.push_str("| id | title | owner | state | blocked on | verify | last verified | writes |\n");
     out.push_str("|---|---|---|---|---|---|---|---|\n");
@@ -205,7 +201,7 @@ pub fn render_markdown(views: &[View], generated_at: DateTime<Utc>) -> String {
 
 /// The same data as JSON, for board tooling: `{generated_at, records: [record + derived]}`.
 #[must_use]
-pub fn render_json(views: &[View], generated_at: DateTime<Utc>) -> serde_json::Value {
+pub fn render_json(views: &[View], generated_at: Timestamp) -> serde_json::Value {
     let records: Vec<serde_json::Value> = sorted(views)
         .into_iter()
         .map(|(record, derived)| {
@@ -215,7 +211,7 @@ pub fn render_json(views: &[View], generated_at: DateTime<Utc>) -> serde_json::V
         })
         .collect();
     json!({
-        "generated_at": generated_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "generated_at": generated_at.to_rfc3339_secs(),
         "records": records,
     })
 }
@@ -224,10 +220,9 @@ pub fn render_json(views: &[View], generated_at: DateTime<Utc>) -> serde_json::V
 mod tests {
     use super::*;
     use crate::state::{Caller, MemoryState, NewRecord, State, StateStore};
-    use chrono::TimeZone;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 13, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-11-13T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     #[test]

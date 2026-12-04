@@ -10,9 +10,9 @@
 
 use std::time::{Duration as StdDuration, Instant};
 
-use chrono::Duration;
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{MailConfig, MailStore, Mailbox, RedbStore};
+use synapse::time::SignedDuration;
 use synapse_mailbox_persistant::SqliteMailStore;
 
 fn pct(mut s: Vec<StdDuration>, q: f64) -> StdDuration {
@@ -24,7 +24,7 @@ fn run<S: MailStore>(label: &str, store: S, total: usize) {
     let mut mb = Mailbox::open_volatile(
         store,
         MailConfig::default(),
-        suite::t0() - Duration::seconds(1),
+        suite::t0() - SignedDuration::from_secs(1),
     )
     .unwrap();
     let ids = suite::Ids::new();

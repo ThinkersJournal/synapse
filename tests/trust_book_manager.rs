@@ -3,12 +3,12 @@
 //! account nobody pinned is written down as a knock and grants nothing; the holder's pin, loaded at
 //! start or by `reload_trust_book`, is what makes the account believed. Over the real UDP transport.
 
-use chrono::{Duration, Utc};
 use ed25519_dalek::SigningKey;
 use synapse::CryptoManager;
 use synapse::certificate::{AgentCertificate, Permission};
 use synapse::keystore::trust_book::TrustBook;
 use synapse::sender_auth::{SenderVerdict, key_id};
+use synapse::time::{SignedDuration, Timestamp};
 use synapse::transport::{TransportManager, TransportManagerBuilder, TransportType};
 use synapse::types::{SecureMessage, SecurityLevel};
 
@@ -30,7 +30,7 @@ fn agent() -> CryptoManager {
 }
 
 fn cert_for(account: &SigningKey, holder: &CryptoManager, global_id: &str) -> AgentCertificate {
-    let now = Utc::now();
+    let now = Timestamp::now();
     AgentCertificate::sign(
         AgentCertificate {
             version: 1,
@@ -40,8 +40,8 @@ fn cert_for(account: &SigningKey, holder: &CryptoManager, global_id: &str) -> Ag
             subject_global_id: global_id.to_string(),
             subject_signing_key: holder.public_key_bytes().expect("public key"),
             subject_sealing_key: [0u8; 32],
-            not_before: now - Duration::minutes(1),
-            not_after: now + Duration::hours(1),
+            not_before: now - SignedDuration::from_mins(1),
+            not_after: now + SignedDuration::from_hours(1),
             permissions: vec![Permission::Send],
             may_delegate: 1,
             signature: [0u8; 64],
@@ -153,7 +153,7 @@ async fn an_unknown_account_knocks_into_the_book_and_only_the_holders_pin_gets_i
         "alice",
         account.verifying_key().to_bytes(),
         &account_id(&account),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     assert_eq!(manager.reload_trust_book().await.unwrap(), 1);
@@ -181,14 +181,14 @@ async fn a_manager_built_with_a_book_trusts_the_accounts_in_it_and_nobody_else()
         "k",
         Some(&account_id(&pinned)),
         "unknown_issuer",
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     book.pin(
         "alice",
         pinned.verifying_key().to_bytes(),
         &account_id(&pinned),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     let (manager, port) = node(book).await;
@@ -283,7 +283,7 @@ async fn a_book_that_cannot_be_read_pins_nothing_and_the_manager_still_starts() 
     let account = account_key(35);
     let mut alice = agent();
     let (home, book) = fresh_book();
-    book.record_knock("a@x", "k", None, "unsigned", Utc::now())
+    book.record_knock("a@x", "k", None, "unsigned", Timestamp::now())
         .unwrap();
     write_private(
         &home.path().join("trust").join("trusted_accounts.json"),
@@ -315,14 +315,14 @@ async fn a_chain_that_fails_for_another_reason_is_not_written_to_the_book() {
         "k",
         Some(&account_id(&account)),
         "unknown_issuer",
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     book.pin(
         "alice",
         account.verifying_key().to_bytes(),
         &account_id(&account),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     let (manager, port) = node(book.clone()).await;

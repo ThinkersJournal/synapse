@@ -202,7 +202,7 @@ impl Agent {
 }
 
 /// When `role` was last heard from, as the daemon's `list` reports it to the watching `agent`.
-async fn last_seen(watcher: &Agent, role: &str) -> chrono::DateTime<chrono::Utc> {
+async fn last_seen(watcher: &Agent, role: &str) -> synapse::time::Timestamp {
     let roles = watcher.ok("list", json!({})).await;
     let row = roles["roles"]
         .as_array()
@@ -241,7 +241,7 @@ async fn an_adapter_heartbeats_on_its_own_at_its_interval() {
         last_seen(&watcher, "slow").await,
     );
     assert!(
-        quick_later - quick_first >= chrono::Duration::milliseconds(600),
+        quick_later - quick_first >= synapse::time::SignedDuration::from_millis(600),
         "a 150 ms heartbeat moved last_seen by only {}",
         quick_later - quick_first
     );
@@ -602,10 +602,10 @@ fn rival_claim(home: &Home, role: &str) -> u64 {
     let instance = announce["instance_id"].as_str().unwrap();
     let identity = Keystore::open(home.path())
         .unwrap()
-        .role(role, chrono::Utc::now())
+        .role(role, synapse::time::Timestamp::now())
         .unwrap();
     // The daemon refuses claims signed at or before its start; the adapter's claims were later.
-    let signed_at = chrono::Utc::now() + chrono::Duration::seconds(1);
+    let signed_at = synapse::time::Timestamp::now() + synapse::time::SignedDuration::from_secs(1);
     let req = sign_claim_for(
         &identity,
         instance,

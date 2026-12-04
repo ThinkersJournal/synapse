@@ -223,11 +223,11 @@ impl BookGate {
     fn new() -> Self {
         Self {
             seen: crate::replay::Bounded::new(
-                chrono::Duration::seconds(BOOK_REPEAT_WINDOW_SECS),
+                crate::time::SignedDuration::from_secs(BOOK_REPEAT_WINDOW_SECS),
                 BOOK_GATE_KEYS,
             ),
             per_source: crate::replay::Bounded::new(
-                chrono::Duration::seconds(BOOK_SOURCE_WINDOW_SECS),
+                crate::time::SignedDuration::from_secs(BOOK_SOURCE_WINDOW_SECS),
                 BOOK_GATE_KEYS,
             ),
         }
@@ -239,7 +239,7 @@ impl BookGate {
         claimed: &str,
         ip: &str,
         account: &str,
-        now: chrono::DateTime<chrono::Utc>,
+        now: crate::time::Timestamp,
     ) -> bool {
         self.seen.sweep(now);
         self.per_source.sweep(now);
@@ -343,14 +343,14 @@ impl TransportManager {
             failed_transports: TokioRwLock::new(HashMap::new()),
             trust_store: TokioRwLock::new(TrustStore::default()),
             outbound: TokioRwLock::new(crate::replay::Bounded::new(
-                chrono::Duration::hours(1),
+                crate::time::SignedDuration::from_hours(1),
                 10_000,
             )),
             sealing_key: TokioRwLock::new(None),
             inbound: TokioRwLock::new(crate::replay::InboundState::new(
                 crate::replay::ReplayConfig::default(),
                 crate::replay::GateConfig::default(),
-                chrono::Utc::now(),
+                crate::time::Timestamp::now(),
             )),
             events: super::security::TransportEvents::new(
                 super::security::KnockLimits::default(),
@@ -632,7 +632,7 @@ impl TransportManager {
     /// Acks are applied inside `receive_messages` and the manager has no background receive loop,
     /// so a status only advances while the application keeps calling `receive_messages`.
     pub async fn delivery_status(&self, message_id: &str) -> Option<DeliveryConfirmation> {
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         let outbound = self.outbound.write().await;
         let ttl = outbound.ttl();
         let expired = outbound
@@ -652,7 +652,7 @@ impl TransportManager {
 
     /// How many messages are currently tracked for an ack, after sweeping expired entries.
     pub async fn tracked_count(&self) -> usize {
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         let mut outbound = self.outbound.write().await;
         outbound.sweep(now);
         outbound.len()
@@ -671,7 +671,11 @@ impl TransportManager {
         // Resending a message must never downgrade an Acknowledged entry. `Bounded` has no
         // `entry` API, so check first and only insert when absent.
         if !outbound.contains_key(&message.message_id.0.to_string()) {
-            outbound.insert(message.message_id.0.to_string(), entry, chrono::Utc::now());
+            outbound.insert(
+                message.message_id.0.to_string(),
+                entry,
+                crate::time::Timestamp::now(),
+            );
         }
     }
 
@@ -752,7 +756,7 @@ impl TransportManager {
     /// row 8); a duplicate is not.
     pub async fn add_revocations(&self, revocations: &[crate::certificate::Revocation]) -> usize {
         let mut store = self.trust_store.write().await;
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         revocations
             .iter()
             .filter(
@@ -801,7 +805,7 @@ impl TransportManager {
         let store = self.trust_store.read().await;
         let sealing_key = self.sealing_key.read().await;
         let mut inbound = self.inbound.write().await;
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         let mut delivered = Vec::with_capacity(all_messages.len());
         let mut relayed_revocations = Vec::new();
         // `(transport, source, kind)` for each message that failed verification; the transports are
@@ -1455,7 +1459,7 @@ pub struct TransportManagerBuilder {
     sealing_key: Option<crate::sealing::SealingKeyPair>,
     replay: crate::replay::ReplayConfig,
     gate: crate::replay::GateConfig,
-    tracking_ttl: chrono::Duration,
+    tracking_ttl: crate::time::SignedDuration,
     tracking_capacity: usize,
     security_sink: Option<Arc<dyn crate::security_events::SecuritySink>>,
     knock_limits: super::security::KnockLimits,
@@ -1470,7 +1474,7 @@ impl TransportManagerBuilder {
             sealing_key: None,
             replay: crate::replay::ReplayConfig::default(),
             gate: crate::replay::GateConfig::default(),
-            tracking_ttl: chrono::Duration::hours(1),
+            tracking_ttl: crate::time::SignedDuration::from_hours(1),
             tracking_capacity: 10_000,
             security_sink: None,
             knock_limits: super::security::KnockLimits::default(),
@@ -1551,7 +1555,7 @@ impl TransportManagerBuilder {
     }
 
     /// How long a sent message's ack is tracked, and how many at once (P2 slice e).
-    pub fn tracking_limits(mut self, ttl: chrono::Duration, capacity: usize) -> Self {
+    pub fn tracking_limits(mut self, ttl: crate::time::SignedDuration, capacity: usize) -> Self {
         self.tracking_ttl = ttl;
         self.tracking_capacity = capacity;
         self
@@ -1599,7 +1603,7 @@ impl TransportManagerBuilder {
         manager.inbound = TokioRwLock::new(crate::replay::InboundState::new(
             replay,
             self.gate,
-            chrono::Utc::now(),
+            crate::time::Timestamp::now(),
         ));
         manager.events =
             super::security::TransportEvents::new(self.knock_limits, self.security_sink);
@@ -1711,7 +1715,7 @@ mod tests {
         let manager = TransportManagerBuilder::new()
             .replay_config(invalid)
             .build();
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         let mut inbound = manager.inbound.write().await;
         assert!(matches!(
             inbound.check("k", "m", now, now),

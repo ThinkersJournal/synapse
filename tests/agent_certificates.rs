@@ -2,11 +2,11 @@
 //! P2 slice f1: an account key vouches for agents a receiver has never pinned.
 //! Test numbers refer to docs/superpowers/specs/2026-09-17-agent-certificates-design.md §10.
 
-use chrono::{Duration, Utc};
 use ed25519_dalek::SigningKey;
 use synapse::CryptoManager;
 use synapse::certificate::{AgentCertificate, Permission, REVOCATIONS_KEY, Revocation};
 use synapse::sender_auth::TrustStore;
+use synapse::time::{SignedDuration, Timestamp};
 use synapse::types::{SecureMessage, SecurityLevel};
 
 const BOB: &str = "bob@synapse.test";
@@ -82,7 +82,7 @@ fn cert_for(
     permissions: Vec<Permission>,
     serial: u8,
 ) -> AgentCertificate {
-    let now = Utc::now();
+    let now = Timestamp::now();
     AgentCertificate::sign(
         AgentCertificate {
             version: 1,
@@ -92,8 +92,8 @@ fn cert_for(
             subject_global_id: global_id.to_string(),
             subject_signing_key: holder.public_key_bytes().expect("public key"),
             subject_sealing_key: [0u8; 32],
-            not_before: now - Duration::minutes(1),
-            not_after: now + Duration::hours(1),
+            not_before: now - SignedDuration::from_mins(1),
+            not_after: now + SignedDuration::from_hours(1),
             permissions,
             may_delegate: 1,
             signature: [0u8; 64],
@@ -452,7 +452,7 @@ fn signed_revocation(account: &SigningKey, serial: [u8; 16]) -> Revocation {
             version: 1,
             serial,
             issuer_key_id: synapse::sender_auth::key_id(&account.verifying_key().to_bytes()),
-            issued_at: Utc::now(),
+            issued_at: Timestamp::now(),
             reason: "test".to_string(),
             signature: [0u8; 64],
         },
@@ -576,8 +576,8 @@ impl synapse::certificate::RevocationLookup for NoRevocations {
 }
 
 /// Seconds after a fixed epoch, so validity windows are exact.
-fn at(secs: i64) -> chrono::DateTime<Utc> {
-    chrono::DateTime::from_timestamp(1_700_000_000 + secs, 0).expect("valid timestamp")
+fn at(secs: i64) -> Timestamp {
+    Timestamp::from_secs(1_700_000_000 + secs).expect("valid timestamp")
 }
 
 /// An unsigned certificate for `subject`, vouched for by `issuer`, valid over `[from, to]`.
@@ -609,7 +609,7 @@ fn windowed(
 fn validate(
     chain: &[AgentCertificate],
     account: &SigningKey,
-    now: chrono::DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<synapse::certificate::VerifiedChain, synapse::certificate::ChainError> {
     let public = account.verifying_key().to_bytes();
     let id = synapse::sender_auth::key_id(&public);

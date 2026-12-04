@@ -6,9 +6,9 @@
 //! network segments or protocols.
 
 use anyhow::Result;
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use std::time::Duration;
+use synapse::time::Timestamp;
 use synapse::{
     Config, SynapseRouter,
     types::{MessageType, SimpleMessage},
@@ -235,7 +235,7 @@ async fn test_connectivity(router: SynapseRouter, target: &str) -> Result<()> {
     let test_message = SimpleMessage {
         to: target.to_string(),
         from_entity: router.get_our_global_id().to_string(),
-        content: format!("Test message from router at {}", Utc::now()),
+        content: format!("Test message from router at {}", Timestamp::now()),
         message_type: MessageType::Direct,
         metadata: std::collections::HashMap::new(),
     };

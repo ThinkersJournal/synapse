@@ -5,7 +5,7 @@
 //! signature against the session's leaf key and the store keeps it in the history entry, inside the
 //! hash chain. Everything here is pure: signing itself happens in the client, which holds the key.
 
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use crate::time::{SignedDuration, Timestamp};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,7 +30,7 @@ pub struct WriteSig {
     pub key: String,
     /// Hex, 16 bytes.
     pub nonce: String,
-    pub signed_at: DateTime<Utc>,
+    pub signed_at: Timestamp,
     /// Hex, 64 bytes.
     pub signature: String,
 }
@@ -59,7 +59,7 @@ pub struct SignedWrite<'a> {
     /// [`body_hash`] of the new record or the patch.
     pub body_hash: &'a str,
     pub nonce: &'a str,
-    pub signed_at: DateTime<Utc>,
+    pub signed_at: Timestamp,
 }
 
 /// The exact text a write signs.
@@ -74,7 +74,7 @@ pub fn signing_text(w: &SignedWrite<'_>) -> String {
         w.expected_revision,
         w.body_hash,
         w.nonce,
-        w.signed_at.to_rfc3339_opts(SecondsFormat::Secs, true)
+        w.signed_at.to_rfc3339_secs()
     )
 }
 
@@ -152,8 +152,8 @@ pub fn verify_text(key: &str, text: &str, signature: &str) -> bool {
 
 /// Is `signed_at` close enough to `now` to be a fresh write?
 #[must_use]
-pub fn fresh(signed_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    (now - signed_at).abs() <= Duration::seconds(WRITE_WINDOW_SECS)
+pub fn fresh(signed_at: Timestamp, now: Timestamp) -> bool {
+    (now - signed_at).abs() <= SignedDuration::from_secs(WRITE_WINDOW_SECS)
 }
 
 /// The text this entry's signature must have signed, rebuilt from the entry alone.
@@ -208,12 +208,11 @@ pub fn summarize(history: &[HistoryEntry]) -> Signing {
 mod tests {
     use super::*;
     use crate::state::{Caller, MemoryState, NewRecord, Patch, StateStore};
-    use chrono::TimeZone;
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 14, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-11-14T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn caller() -> Caller {
@@ -356,7 +355,7 @@ mod tests {
             ),
             (
                 "signed_at",
-                Box::new(|e| e.sig.as_mut().unwrap().signed_at += Duration::seconds(1)),
+                Box::new(|e| e.sig.as_mut().unwrap().signed_at += SignedDuration::from_secs(1)),
             ),
             (
                 "body",
@@ -385,13 +384,16 @@ mod tests {
         assert!(!verify_text(&"00".repeat(32), "t", &"00".repeat(64)));
         assert_eq!(unhex("abc"), None);
         assert_eq!(unhex("0aff"), Some(vec![10, 255]));
-        assert!(fresh(now(), now() + Duration::seconds(WRITE_WINDOW_SECS)));
-        assert!(!fresh(
+        assert!(fresh(
             now(),
-            now() + Duration::seconds(WRITE_WINDOW_SECS + 1)
+            now() + SignedDuration::from_secs(WRITE_WINDOW_SECS)
         ));
         assert!(!fresh(
-            now() + Duration::seconds(WRITE_WINDOW_SECS + 1),
+            now(),
+            now() + SignedDuration::from_secs(WRITE_WINDOW_SECS + 1)
+        ));
+        assert!(!fresh(
+            now() + SignedDuration::from_secs(WRITE_WINDOW_SECS + 1),
             now()
         ));
     }

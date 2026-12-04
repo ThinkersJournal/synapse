@@ -34,9 +34,9 @@ pub struct ParticipantProfile {
     // Technical details
     pub public_key: Option<Vec<u8>>,
     pub supported_protocols: Vec<String>,
-    pub last_seen: chrono::DateTime<chrono::Utc>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub last_seen: crate::time::Timestamp,
+    pub created_at: crate::time::Timestamp,
+    pub updated_at: crate::time::Timestamp,
     /// Extensible attributes (e.g., password hashes)
     #[serde(skip)]
     pub metadata: DashMap<String, String>,
@@ -58,9 +58,9 @@ impl Default for ParticipantProfile {
             organizational_context: None,
             public_key: None,
             supported_protocols: vec![],
-            last_seen: chrono::Utc::now(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            last_seen: crate::time::Timestamp::now(),
+            created_at: crate::time::Timestamp::now(),
+            updated_at: crate::time::Timestamp::now(),
             metadata: DashMap::new(),
         }
     }
@@ -143,7 +143,7 @@ pub struct AvailabilityStatus {
     pub status_message: Option<String>,
     pub available_hours: Option<BusinessHours>,
     pub time_zone: String,
-    pub last_updated: chrono::DateTime<chrono::Utc>,
+    pub last_updated: crate::time::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -195,7 +195,7 @@ pub struct RateLimits {
     pub max_contacts_per_hour: Option<u32>,
     pub max_contacts_per_day: Option<u32>,
     // Removed unexpected cfg for chrono
-    pub cooldown_period: Option<chrono::Duration>,
+    pub cooldown_period: Option<crate::time::SignedDuration>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,7 +213,7 @@ pub struct Relationship {
     pub with_participant: String,
     pub relationship_type: RelationshipType,
     pub priority_level: PriorityLevel,
-    pub established_at: chrono::DateTime<chrono::Utc>,
+    pub established_at: crate::time::Timestamp,
     pub mutual: bool,
 }
 
@@ -334,9 +334,9 @@ impl ParticipantProfile {
             organizational_context: None,
             public_key: None,
             supported_protocols: vec!["synapse-v1".to_string()],
-            last_seen: chrono::Utc::now(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            last_seen: crate::time::Timestamp::now(),
+            created_at: crate::time::Timestamp::now(),
+            updated_at: crate::time::Timestamp::now(),
             metadata: DashMap::new(),
         }
     }
@@ -409,7 +409,7 @@ impl Default for AvailabilityStatus {
             status_message: None,
             available_hours: None,
             time_zone: "UTC".to_string(),
-            last_updated: chrono::Utc::now(),
+            last_updated: crate::time::Timestamp::now(),
         }
     }
 }

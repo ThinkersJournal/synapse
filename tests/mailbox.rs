@@ -116,7 +116,7 @@ fn a_failed_claim_write_poisons_and_a_reopen_continues_from_the_store() {
     };
     let mut mb = suite::open(store.clone());
     let first = ids.claim(&mut mb, "lane", suite::t0());
-    let later = suite::t0() + chrono::Duration::seconds(5);
+    let later = suite::t0() + synapse::time::SignedDuration::from_secs(5);
     assert_eq!(
         ids.claim(&mut mb, "lane", later),
         first + 1,
@@ -129,7 +129,7 @@ fn a_failed_claim_write_poisons_and_a_reopen_continues_from_the_store() {
 
     // The next store write fails: the claim is granted in memory but not recorded.
     store.fail_next.store(true, Ordering::SeqCst);
-    let at = later + chrono::Duration::seconds(5);
+    let at = later + synapse::time::SignedDuration::from_secs(5);
     assert!(
         matches!(ids.try_claim(&mut mb, "lane", at), Err(MailError::Store(_))),
         "the store write failed"
@@ -154,13 +154,13 @@ fn a_failed_claim_write_poisons_and_a_reopen_continues_from_the_store() {
     ));
 
     // Reopen over the same store: the unrecorded epoch was never handed out, so it is reissued.
-    let reopened_at = at + chrono::Duration::seconds(1);
+    let reopened_at = at + synapse::time::SignedDuration::from_secs(1);
     let mut reopened =
         Mailbox::open_volatile(store.clone(), MailConfig::default(), reopened_at).expect("reopen");
     let next = ids.claim(
         &mut reopened,
         "lane",
-        reopened_at + chrono::Duration::seconds(1),
+        reopened_at + synapse::time::SignedDuration::from_secs(1),
     );
     assert_eq!(next, first + 2, "the store's last epoch was first + 1");
 }
@@ -259,7 +259,7 @@ fn a_store_declaring_less_than_machine_is_refused_at_open() {
     let err = Mailbox::open(
         MemoryStore::new(),
         MailConfig::default(),
-        suite::t0() - chrono::Duration::seconds(1),
+        suite::t0() - synapse::time::SignedDuration::from_secs(1),
     )
     .err()
     .expect("refused");
@@ -275,7 +275,7 @@ fn a_store_declaring_less_than_machine_is_refused_at_open() {
     Mailbox::open_volatile(
         MemoryStore::new(),
         MailConfig::default(),
-        suite::t0() - chrono::Duration::seconds(1),
+        suite::t0() - synapse::time::SignedDuration::from_secs(1),
     )
     .expect("open_volatile");
 }
@@ -312,7 +312,7 @@ fn opening_and_depths_need_no_room_to_write() {
     let mb = Mailbox::open_volatile(
         NoRoomStore(MemoryStore::new()),
         MailConfig::default(),
-        suite::t0() - chrono::Duration::seconds(1),
+        suite::t0() - synapse::time::SignedDuration::from_secs(1),
     )
     .expect("open reads, it does not write");
     mb.depths(suite::t0())

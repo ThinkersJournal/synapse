@@ -15,8 +15,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
+use synapse::time::{SignedDuration, Timestamp};
 
 /// Tuning, and the roles allowed to read the signal. `roles` is empty by default, which turns the
 /// feature off: every launch route answers 403.
@@ -25,24 +25,24 @@ pub struct LauncherConfig {
     /// Role names (not global ids) that may read `/v1/waiting` and answer it.
     pub roles: Vec<String>,
     /// How long the oldest mail must have waited before its role is launchable.
-    pub grace: Duration,
+    pub grace: SignedDuration,
     /// How long a signal or a started launch may stay unanswered before it counts as failed.
-    pub wait: Duration,
+    pub wait: SignedDuration,
     /// Delay before re-signalling after attempt `n` failed (`backoff[n - 1]`). The attempt count is
     /// `backoff.len() + 1`: one signal and one retry per entry.
-    pub backoff: Vec<Duration>,
+    pub backoff: Vec<SignedDuration>,
 }
 
 impl Default for LauncherConfig {
     fn default() -> Self {
         LauncherConfig {
             roles: Vec::new(),
-            grace: Duration::seconds(5),
-            wait: Duration::seconds(120),
+            grace: SignedDuration::from_secs(5),
+            wait: SignedDuration::from_secs(120),
             backoff: vec![
-                Duration::seconds(30),
-                Duration::seconds(120),
-                Duration::seconds(600),
+                SignedDuration::from_secs(30),
+                SignedDuration::from_secs(120),
+                SignedDuration::from_secs(600),
             ],
         }
     }
@@ -194,7 +194,7 @@ pub struct Candidate {
     /// `<role>@<account>`.
     pub global_id: String,
     pub queued: usize,
-    pub oldest_enqueued_at: DateTime<Utc>,
+    pub oldest_enqueued_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -204,9 +204,9 @@ struct Launch {
     attempt: u32,
     state: State,
     reason: Option<String>,
-    since: DateTime<Utc>,
+    since: Timestamp,
     /// When the current wait ends (a signal or a started launch) or the next attempt is due.
-    next_at: DateTime<Utc>,
+    next_at: Timestamp,
 }
 
 /// The launcher's answer to one signal.
@@ -246,19 +246,15 @@ pub fn role_name(global_id: &str) -> &str {
 /// The signal id of a role's current wait: the role and when its oldest pending mail arrived.
 /// Stable while that mail stays pending; no mail id or content.
 #[must_use]
-pub fn signal_id(global_id: &str, oldest: DateTime<Utc>) -> String {
-    format!(
-        "{}:{}",
-        role_name(global_id),
-        oldest.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
-    )
+pub fn signal_id(global_id: &str, oldest: Timestamp) -> String {
+    format!("{}:{}", role_name(global_id), oldest.to_rfc3339_micros())
 }
 
 impl Table {
     #[must_use]
-    pub fn new(started_at: DateTime<Utc>) -> Table {
+    pub fn new(started_at: Timestamp) -> Table {
         Table {
-            boot: started_at.timestamp_millis().to_string(),
+            boot: started_at.millis().to_string(),
             counter: 0,
             by_role: HashMap::new(),
         }
@@ -275,7 +271,7 @@ impl Table {
         &mut self,
         cfg: &LauncherConfig,
         candidates: &[Candidate],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<Value> {
         self.by_role
             .retain(|role, _| candidates.iter().any(|c| &c.global_id == role));
@@ -339,7 +335,7 @@ impl Table {
         cfg: &LauncherConfig,
         global_id: &str,
         answer: Answer,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), ResultError> {
         let Answer {
             signal_id,
@@ -405,7 +401,7 @@ impl Table {
 }
 
 /// Record a failed attempt: schedule the retry, or give up.
-fn fail(l: &mut Launch, cfg: &LauncherConfig, now: DateTime<Utc>, reason: &str) {
+fn fail(l: &mut Launch, cfg: &LauncherConfig, now: Timestamp, reason: &str) {
     l.reason = Some(reason.to_string());
     l.since = now;
     if l.attempt >= cfg.max_attempts() {
@@ -418,7 +414,7 @@ fn fail(l: &mut Launch, cfg: &LauncherConfig, now: DateTime<Utc>, reason: &str) 
 }
 
 /// If a failed launch's next attempt is due, start it and report that it should be signalled.
-fn advance(l: &mut Launch, cfg: &LauncherConfig, now: DateTime<Utc>) -> bool {
+fn advance(l: &mut Launch, cfg: &LauncherConfig, now: Timestamp) -> bool {
     match l.state {
         State::Failed if now >= l.next_at => {
             l.attempt += 1;
@@ -436,8 +432,8 @@ fn advance(l: &mut Launch, cfg: &LauncherConfig, now: DateTime<Utc>) -> bool {
 mod tests {
     use super::*;
 
-    fn t(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000 + secs, 0).unwrap()
+    fn t(secs: i64) -> Timestamp {
+        Timestamp::from_secs(1_800_000_000 + secs).unwrap()
     }
 
     fn cand(oldest: i64) -> Candidate {
@@ -451,9 +447,9 @@ mod tests {
     fn cfg() -> LauncherConfig {
         LauncherConfig {
             roles: vec!["overmind".into()],
-            grace: Duration::seconds(5),
-            wait: Duration::seconds(100),
-            backoff: vec![Duration::seconds(30), Duration::seconds(60)],
+            grace: SignedDuration::from_secs(5),
+            wait: SignedDuration::from_secs(100),
+            backoff: vec![SignedDuration::from_secs(30), SignedDuration::from_secs(60)],
         }
     }
 

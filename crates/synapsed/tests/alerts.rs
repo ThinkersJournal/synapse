@@ -8,17 +8,17 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::Utc;
 use serde_json::{Value, json};
 use synapse::certificate::chain_to_pem;
 use synapse::keystore::Keystore;
 use synapse::roles::sign_claim_for;
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig, Pause, SECURITY_EVENTS_FILE, SecurityConfig};
 
 struct Running {
     addr: SocketAddr,
     home: tempfile::TempDir,
-    started_at: chrono::DateTime<Utc>,
+    started_at: Timestamp,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
 }
@@ -87,8 +87,9 @@ async fn claim(d: &Running, role: &str) -> String {
     let announce = std::fs::read_to_string(d.home.path().join("synapsed.json")).unwrap();
     let instance: Value = serde_json::from_str(&announce).unwrap();
     let store = Keystore::open(d.home.path()).unwrap();
-    let identity = store.role(role, Utc::now()).unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let identity = store.role(role, Timestamp::now()).unwrap();
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let req = sign_claim_for(
         &identity,

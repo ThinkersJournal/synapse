@@ -190,7 +190,10 @@ fn create_collaboration_metadata(task: &str, from: &str, to: &str) -> HashMap<St
         "project_report_2024".to_string(),
     );
     metadata.insert("workflow_step".to_string(), format!("{from}_to_{to}"));
-    metadata.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
+    metadata.insert(
+        "timestamp".to_string(),
+        synapse::time::Timestamp::now().to_rfc3339(),
+    );
     metadata.insert("priority".to_string(), "normal".to_string());
 
     // Add modality information
@@ -209,7 +212,7 @@ fn create_collaboration_metadata(task: &str, from: &str, to: &str) -> HashMap<St
         "collaboration_step".to_string(),
         format!(
             "{}-{}",
-            chrono::Utc::now().timestamp(),
+            synapse::time::Timestamp::now().secs(),
             uuid::Uuid::new_v4()
         ),
     );

@@ -106,11 +106,7 @@ fn vector_message() -> SecureMessage {
     let mut m = unsigned_message();
     m.message_id =
         UuidWrapper::new(uuid::Uuid::parse_str("00112233-4455-6677-8899-aabbccddeeff").unwrap());
-    m.timestamp = DateTimeWrapper::new(
-        chrono::DateTime::parse_from_rfc3339("2026-09-17T04:00:00.123456Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
-    );
+    m.timestamp = DateTimeWrapper::new("2026-09-17T04:00:00.123456Z".parse().unwrap());
     m.add_metadata("topic", "greeting");
     m.add_metadata("lane", "synapse");
     m
@@ -156,7 +152,8 @@ fn changing_any_covered_field_contradicts_the_signature() {
             m.from_global_id = "alice-alias@synapse.test".to_string()
         }),
         ("timestamp +1us", |m| {
-            m.timestamp = DateTimeWrapper::new(m.timestamp.0 + chrono::TimeDelta::microseconds(1))
+            m.timestamp =
+                DateTimeWrapper::new(m.timestamp.0 + synapse::time::SignedDuration::from_micros(1))
         }),
         ("security_level", |m| {
             m.security_level = SecurityLevel::Public
@@ -250,7 +247,8 @@ fn the_contradicted_cases() {
 
     // A sub-microsecond timestamp.
     let mut m = signed_by(ALICE_PEM);
-    m.timestamp = DateTimeWrapper::new(m.timestamp.0 + chrono::TimeDelta::nanoseconds(1));
+    m.timestamp =
+        DateTimeWrapper::new(m.timestamp.0 + synapse::time::SignedDuration::from_nanos(1));
     assert_eq!(
         store.verify(&m),
         contradicted(ContradictedReason::NonCanonicalTimestamp)
@@ -430,7 +428,7 @@ fn revocation_from(issuer: &ed25519_dalek::SigningKey, n: u32) -> synapse::certi
             version: 1,
             serial,
             issuer_key_id: key_id(&issuer.verifying_key().to_bytes()),
-            issued_at: chrono::DateTime::from_timestamp(1_700_000_000 + i64::from(n), 0)
+            issued_at: synapse::time::Timestamp::from_secs(1_700_000_000 + i64::from(n))
                 .expect("valid timestamp"),
             reason: "test".to_string(),
             signature: [0u8; 64],
@@ -549,8 +547,10 @@ fn a_chain_over_the_link_limit_is_refused_by_link_count_not_bytes() {
             subject_global_id: "agent@alice.test".to_string(),
             subject_signing_key: holder.verifying_key().to_bytes(),
             subject_sealing_key: [0u8; 32],
-            not_before: chrono::Utc::now() - chrono::Duration::minutes(1),
-            not_after: chrono::Utc::now() + chrono::Duration::hours(1),
+            not_before: synapse::time::Timestamp::now()
+                - synapse::time::SignedDuration::from_mins(1),
+            not_after: synapse::time::Timestamp::now()
+                + synapse::time::SignedDuration::from_hours(1),
             permissions: vec![synapse::certificate::Permission::Send],
             may_delegate: 0,
             signature: [0u8; 64],

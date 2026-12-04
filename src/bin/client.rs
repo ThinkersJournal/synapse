@@ -5,9 +5,9 @@
 //! Supports sending messages, discovering peers, and managing identity.
 
 use anyhow::Result;
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use std::io::{self, Write};
+use synapse::time::Timestamp;
 use synapse::{
     Config, SynapseRouter,
     types::{MessageType, SimpleMessage},
@@ -388,7 +388,7 @@ async fn test_connectivity(client: SynapseRouter, target: &str) -> Result<()> {
         content: format!(
             "Connectivity test from {} at {}",
             client.get_our_global_id(),
-            Utc::now()
+            Timestamp::now()
         ),
         message_type: MessageType::Direct,
         metadata: std::collections::HashMap::new(),

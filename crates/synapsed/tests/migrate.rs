@@ -29,7 +29,7 @@ fn home_with_redb() -> tempfile::TempDir {
     let mut mb = Mailbox::open(
         RedbStore::open(&home.path().join("mailbox.redb")).unwrap(),
         MailConfig::default(),
-        t0 - chrono::Duration::seconds(1),
+        t0 - synapse::time::SignedDuration::from_secs(1),
     )
     .unwrap();
     let epoch = ids.claim(&mut mb, "lane", t0);
@@ -82,7 +82,7 @@ fn a_second_start_does_not_copy_again() {
         let mut mb = Mailbox::open(
             store,
             MailConfig::default(),
-            suite::t0() - chrono::Duration::seconds(1),
+            suite::t0() - synapse::time::SignedDuration::from_secs(1),
         )
         .unwrap();
         mb.enqueue(suite::env("after", "lane@acct", b"new"), suite::t0())

@@ -141,8 +141,8 @@ fn default_home_prefers_synapse_home() {
 
 // ---- Task 2: roles ----
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use synapse::certificate::{Permission, RevocationLookup, validate_chain};
+use synapse::time::{SignedDuration, Timestamp};
 
 struct NoRevocations;
 impl RevocationLookup for NoRevocations {
@@ -151,8 +151,8 @@ impl RevocationLookup for NoRevocations {
     }
 }
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    "2026-10-01T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 fn store_with_account() -> (tempfile::TempDir, Keystore) {
@@ -166,7 +166,7 @@ fn store_with_account() -> (tempfile::TempDir, Keystore) {
 fn validates(
     store: &Keystore,
     chain: &[synapse::certificate::AgentCertificate],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<synapse::certificate::VerifiedChain, synapse::certificate::ChainError> {
     let account_key_id = store.account().key_id;
     let account_key = store.account_public_key();
@@ -183,7 +183,7 @@ fn a_role_is_stable_across_loads() {
     let (_dir, store) = store_with_account();
     let first = store.role("synapse", t0()).expect("role");
     let second = store
-        .role("synapse", t0() + Duration::minutes(5))
+        .role("synapse", t0() + SignedDuration::from_mins(5))
         .expect("role again");
     assert_eq!(first.global_id, "synapse@acct");
     assert_eq!(second.global_id, first.global_id);
@@ -210,7 +210,7 @@ fn a_fresh_certificate_validates_against_the_account_key() {
     names.sort();
     assert_eq!(names, ["ack", "request-ack", "send", "state-write"]);
     assert_eq!(role.not_before, t0());
-    assert_eq!(role.not_after, t0() + Duration::hours(24));
+    assert_eq!(role.not_after, t0() + SignedDuration::from_hours(24));
     assert_eq!(
         synapse::sender_auth::key_id(&verified.subject_signing_key),
         role.signing_key_id
@@ -227,21 +227,21 @@ fn a_certificate_is_renewed_under_twelve_hours_and_not_before() {
     let first = store.role("r", t0()).expect("role");
 
     let at_11h = store
-        .role("r", t0() + Duration::hours(11))
+        .role("r", t0() + SignedDuration::from_hours(11))
         .expect("role at 11h");
     assert_eq!(
         at_11h.chain[0].serial, first.chain[0].serial,
         "12h+ left: keep"
     );
 
-    let now = t0() + Duration::hours(12) + Duration::seconds(1);
+    let now = t0() + SignedDuration::from_hours(12) + SignedDuration::from_secs(1);
     let renewed = store.role("r", now).expect("role past 12h");
     assert_ne!(
         renewed.chain[0].serial, first.chain[0].serial,
         "under 12h left: renew"
     );
     assert_eq!(renewed.not_before, now);
-    assert_eq!(renewed.not_after, now + Duration::hours(24));
+    assert_eq!(renewed.not_after, now + SignedDuration::from_hours(24));
     assert_eq!(
         renewed.signing_key_id, first.signing_key_id,
         "renewal keeps the keys"
@@ -257,7 +257,7 @@ fn a_certificate_is_renewed_under_twelve_hours_and_not_before() {
 fn an_expired_certificate_is_renewed() {
     let (_dir, store) = store_with_account();
     let first = store.role("r", t0()).expect("role");
-    let later = t0() + Duration::hours(48);
+    let later = t0() + SignedDuration::from_hours(48);
     let renewed = store.role("r", later).expect("role after expiry");
     assert_ne!(renewed.chain[0].serial, first.chain[0].serial);
     validates(&store, &renewed.chain, later).expect("renewed chain validates");
@@ -407,7 +407,7 @@ fn a_certificate_with_a_bad_signature_is_reissued() {
     )
     .unwrap();
 
-    let now = t0() + Duration::minutes(1);
+    let now = t0() + SignedDuration::from_mins(1);
     let again = store.role("r", now).expect("role");
     validates(&store, &again.chain, now).expect("a damaged certificate is not reused");
 }
@@ -564,7 +564,7 @@ fn a_delegated_certificate_cannot_widen_its_parent() {
     store.grant("pm", &Permission::RoleAdmin).unwrap();
     let pm = store.role("pm", t0()).unwrap();
     let (_worker_key, keys) = sub_agent_keys();
-    let hours = chrono::Duration::hours(1);
+    let hours = SignedDuration::from_hours(1);
 
     // A subset of pm's permissions: issued, and the whole chain validates.
     let pem = store
@@ -609,7 +609,7 @@ fn a_role_without_a_budget_cannot_delegate() {
     let (_dir, store) = store_with_account();
     store.grant("pm", &Permission::RoleAdmin).unwrap();
     let (_key, keys) = sub_agent_keys();
-    let hours = chrono::Duration::hours(1);
+    let hours = SignedDuration::from_hours(1);
     assert!(matches!(
         store.delegate("dev", "worker", keys, &[Permission::Send], t0(), hours),
         Err(KeystoreError::DelegationRefused(_))
@@ -635,7 +635,7 @@ fn a_sub_agent_home_installs_its_chain_and_loads_it() {
     store.grant("pm", &Permission::RoleAdmin).unwrap();
     let sub_home = tempfile::tempdir().unwrap();
     let keys = Keystore::init_role(sub_home.path(), "acct", "worker").unwrap();
-    let hours = chrono::Duration::hours(1);
+    let hours = SignedDuration::from_hours(1);
     let pem = store
         .delegate("pm", "worker", keys, &[Permission::Send], t0(), hours)
         .unwrap();
@@ -727,7 +727,7 @@ fn a_sub_agent_home_installs_its_chain_and_loads_it() {
     assert!(matches!(read, Err(KeystoreError::Corrupt(_))), "{read:?}");
     // A one-link certificate of another account for this home's keys is refused too.
     let foreign_leaf = foreign_store
-        .issue_role_certificate("worker", loose_keys, t0(), chrono::Duration::days(1))
+        .issue_role_certificate("worker", loose_keys, t0(), SignedDuration::from_hours(24))
         .unwrap();
     write_private(
         &loose.path().join("roles/worker/cert.pem"),

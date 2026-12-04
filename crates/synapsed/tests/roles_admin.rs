@@ -10,17 +10,17 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use synapse::certificate::{Permission, chain_to_pem};
 use synapse::keystore::Keystore;
 use synapse::roles::sign_claim_for;
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig};
 
 struct Running {
     addr: SocketAddr,
     home: tempfile::TempDir,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
 }
@@ -86,8 +86,9 @@ fn instance_id(d: &Running) -> String {
 
 async fn claim(d: &Running, role: &str) -> String {
     let store = Keystore::open(d.home.path()).unwrap();
-    let identity = store.role(role, Utc::now()).unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let identity = store.role(role, Timestamp::now()).unwrap();
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let req = sign_claim_for(&identity, &instance_id(d), nonce, signed_at).unwrap();
     let body = json!({

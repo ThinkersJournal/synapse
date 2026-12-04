@@ -339,7 +339,7 @@ async fn a_replayed_ack_is_dropped_before_it_is_applied() {
 /// tests below can drive expiry and the capacity bound directly.
 async fn udp_node_with_tracking(
     store: TrustStore,
-    ttl: chrono::Duration,
+    ttl: synapse::time::SignedDuration,
     capacity: usize,
 ) -> (synapse::transport::TransportManager, u16) {
     let port = free_udp_port();
@@ -389,8 +389,12 @@ async fn an_unacknowledged_tracked_message_expires() {
     let target =
         TransportTarget::new(BOB.to_string()).with_address(format!("127.0.0.1:{dead_port}"));
 
-    let (expiring, _expiring_port) =
-        udp_node_with_tracking(store_for(&alice), chrono::Duration::seconds(0), 10).await;
+    let (expiring, _expiring_port) = udp_node_with_tracking(
+        store_for(&alice),
+        synapse::time::SignedDuration::from_secs(0),
+        10,
+    )
+    .await;
     let message = ack_requesting_message(&alice);
     let message_id = message.message_id.0.to_string();
     expiring
@@ -410,8 +414,12 @@ async fn an_unacknowledged_tracked_message_expires() {
     );
 
     // Control: with the default 1 h ttl, the same send reports Sent.
-    let (default_ttl, _default_port) =
-        udp_node_with_tracking(store_for(&alice), chrono::Duration::hours(1), 10_000).await;
+    let (default_ttl, _default_port) = udp_node_with_tracking(
+        store_for(&alice),
+        synapse::time::SignedDuration::from_hours(1),
+        10_000,
+    )
+    .await;
     let control_message = ack_requesting_message(&alice);
     let control_id = control_message.message_id.0.to_string();
     default_ttl
@@ -428,8 +436,12 @@ async fn an_unacknowledged_tracked_message_expires() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ack_tracking_is_capped() {
     let alice = signer();
-    let (bob, _port) =
-        udp_node_with_tracking(store_for(&alice), chrono::Duration::hours(1), 2).await;
+    let (bob, _port) = udp_node_with_tracking(
+        store_for(&alice),
+        synapse::time::SignedDuration::from_hours(1),
+        2,
+    )
+    .await;
     let dead_port = free_udp_port();
     let target =
         TransportTarget::new(BOB.to_string()).with_address(format!("127.0.0.1:{dead_port}"));

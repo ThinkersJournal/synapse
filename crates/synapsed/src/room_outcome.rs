@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Utc};
+use synapse::time::Timestamp;
 
 /// How many acks the sender needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub(crate) struct Post {
     pub room: String,
     /// The members that were handed a copy, fixed at send time.
     pub members: BTreeSet<String>,
-    pub deadline: DateTime<Utc>,
+    pub deadline: Timestamp,
     acked: BTreeSet<String>,
     declined: BTreeSet<String>,
     dead: BTreeSet<String>,
@@ -50,7 +50,7 @@ impl Post {
         id: String,
         room: String,
         members: BTreeSet<String>,
-        deadline: DateTime<Utc>,
+        deadline: Timestamp,
     ) -> Post {
         Post {
             need,
@@ -75,7 +75,7 @@ impl Post {
     }
 
     /// The result, once there is one.
-    fn result(&self, now: DateTime<Utc>) -> Option<&'static str> {
+    fn result(&self, now: Timestamp) -> Option<&'static str> {
         let none_pending = self.pending().is_empty();
         let timed_out = now >= self.deadline;
         match self.need {
@@ -148,7 +148,7 @@ impl Tracker {
         &mut self,
         copy_id: &str,
         who: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         record: impl FnOnce(&mut Post, &str),
     ) -> Option<Outcome> {
         let post = self.posts.get_mut(copy_id)?;
@@ -162,27 +162,27 @@ impl Tracker {
         Some(told)
     }
 
-    pub fn acked(&mut self, copy_id: &str, who: &str, now: DateTime<Utc>) -> Option<Outcome> {
+    pub fn acked(&mut self, copy_id: &str, who: &str, now: Timestamp) -> Option<Outcome> {
         self.update(copy_id, who, now, |p, w| {
             p.acked.insert(w.to_string());
         })
     }
 
-    pub fn declined(&mut self, copy_id: &str, who: &str, now: DateTime<Utc>) -> Option<Outcome> {
+    pub fn declined(&mut self, copy_id: &str, who: &str, now: Timestamp) -> Option<Outcome> {
         self.update(copy_id, who, now, |p, w| {
             p.declined.insert(w.to_string());
         })
     }
 
     /// A copy ran out of deliveries unacked.
-    pub fn dead(&mut self, copy_id: &str, who: &str, now: DateTime<Utc>) -> Option<Outcome> {
+    pub fn dead(&mut self, copy_id: &str, who: &str, now: Timestamp) -> Option<Outcome> {
         self.update(copy_id, who, now, |p, w| {
             p.dead.insert(w.to_string());
         })
     }
 
     /// Posts whose deadline has passed.
-    pub fn expire(&mut self, now: DateTime<Utc>) -> Vec<Outcome> {
+    pub fn expire(&mut self, now: Timestamp) -> Vec<Outcome> {
         let due: Vec<String> = self
             .posts
             .iter()
@@ -203,8 +203,8 @@ impl Tracker {
 mod tests {
     use super::*;
 
-    fn post(need: Need, members: &[&str]) -> (Tracker, DateTime<Utc>) {
-        let now = Utc::now();
+    fn post(need: Need, members: &[&str]) -> (Tracker, Timestamp) {
+        let now = Timestamp::now();
         let mut t = Tracker::default();
         t.register(
             "a@acct/p1#lounge@acct".into(),
@@ -214,7 +214,7 @@ mod tests {
                 "p1".into(),
                 "lounge@acct".into(),
                 members.iter().map(|m| (*m).to_string()).collect(),
-                now + chrono::Duration::minutes(5),
+                now + synapse::time::SignedDuration::from_mins(5),
             ),
         );
         (t, now)
@@ -261,7 +261,7 @@ mod tests {
             "not a member of this post"
         );
         assert!(t.expire(now).is_empty());
-        let late = now + chrono::Duration::minutes(6);
+        let late = now + synapse::time::SignedDuration::from_mins(6);
         let told = t.expire(late);
         assert_eq!(told.len(), 1);
         assert!(told[0].body.contains("result=timeout"), "{}", told[0].body);

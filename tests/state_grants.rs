@@ -3,12 +3,12 @@
 //! every role holds `state-write`; `state-read-all`, `state-admin` and `state-derive` are granted by
 //! the account holder and reach the role's certificate.
 
-use chrono::{Duration, TimeZone, Utc};
 use synapse::certificate::{Permission, chain_from_pem};
 use synapse::keystore::Keystore;
+use synapse::time::{SignedDuration, Timestamp};
 
-fn t0() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 23, 12, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    "2026-10-23T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 fn names(permissions: &[Permission]) -> Vec<String> {
@@ -43,14 +43,14 @@ fn a_grant_reaches_the_certificate_and_an_ungrant_removes_it() {
         [Permission::StateReadAll],
         "idempotent"
     );
-    let after = s.role("pm", t0() + Duration::minutes(1)).unwrap();
+    let after = s.role("pm", t0() + SignedDuration::from_mins(1)).unwrap();
     assert!(after.permissions.contains(&Permission::StateReadAll));
     assert_ne!(
         before.chain[0].serial, after.chain[0].serial,
         "the certificate was re-issued to carry the grant"
     );
     s.ungrant("pm", &Permission::StateReadAll).unwrap();
-    let back = s.role("pm", t0() + Duration::minutes(2)).unwrap();
+    let back = s.role("pm", t0() + SignedDuration::from_mins(2)).unwrap();
     assert!(!back.permissions.contains(&Permission::StateReadAll));
     assert!(s.grants("pm").unwrap().is_empty());
 }
@@ -77,7 +77,7 @@ fn an_issued_certificate_carries_the_grants() {
     let other = tempfile::tempdir().unwrap();
     let pubs = Keystore::init_role(other.path(), "acct", "checker").unwrap();
     let pem = s
-        .issue_role_certificate("checker", pubs, t0(), Duration::days(8))
+        .issue_role_certificate("checker", pubs, t0(), SignedDuration::from_hours(24 * 8))
         .unwrap();
     let chain = chain_from_pem(&pem).unwrap();
     assert_eq!(
@@ -92,7 +92,7 @@ fn a_corrupt_grants_file_is_refused_not_skipped() {
     s.role("lane", t0()).unwrap();
     std::fs::write(d.path().join("roles").join("lane").join("grants"), "send\n").unwrap();
     assert!(s.grants("lane").is_err());
-    assert!(s.role("lane", t0() + Duration::minutes(1)).is_err());
+    assert!(s.role("lane", t0() + SignedDuration::from_mins(1)).is_err());
 }
 
 #[test]

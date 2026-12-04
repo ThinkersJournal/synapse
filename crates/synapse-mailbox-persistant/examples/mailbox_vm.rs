@@ -25,7 +25,6 @@
 //! budget without a failure (the disk was not full, so the run proves nothing); 6 `check` could not
 //! read (errors, not losses).
 
-use chrono::{Duration, TimeZone, Utc};
 use persistant_kv::KvOnRelational;
 use persistant_sqlx::{Bounded, SqliteBackend};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -33,6 +32,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use synapse::mailbox::conformance::env;
 use synapse::mailbox::{MailConfig, MailStore, Mailbox};
+use synapse::time::{SignedDuration, Timestamp};
 use synapse_mailbox_persistant::{PersistantMailStore, SqliteMailStore};
 
 const ROLE: &str = "lane@acct";
@@ -54,8 +54,8 @@ fn config() -> MailConfig {
     }
 }
 
-fn now() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 20, 12, 0, 0).unwrap()
+fn now() -> Timestamp {
+    "2026-10-20T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 /// The control: the same store and key layout, with `synchronous=OFF`.
@@ -179,7 +179,7 @@ fn main() -> ExitCode {
         eprintln!("usage: mailbox_vm <write|check|enospc> <backend> <db-file> [count]");
         return ExitCode::from(2);
     }
-    let opened = now() - Duration::seconds(1);
+    let opened = now() - SignedDuration::from_secs(1);
     match backend.as_str() {
         "sqlite" => {
             let store = match SqliteMailStore::open(spec) {

@@ -5,7 +5,7 @@
 //! `docs/superpowers/specs/2026-09-17-agent-certificates-design.md`.
 
 use crate::sender_auth::{put, to_hex};
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use pem::{EncodeConfig, LineEnding, Pem, encode_config};
 use std::fmt;
@@ -145,8 +145,8 @@ pub struct AgentCertificate {
     pub subject_global_id: String,
     pub subject_signing_key: [u8; 32],
     pub subject_sealing_key: [u8; 32],
-    pub not_before: DateTime<Utc>,
-    pub not_after: DateTime<Utc>,
+    pub not_before: Timestamp,
+    pub not_after: Timestamp,
     pub permissions: Vec<Permission>,
     /// How many further links this certificate may delegate through (0 = a leaf).
     pub may_delegate: u8,
@@ -199,10 +199,10 @@ fn field_u8(field: &[u8]) -> Result<u8, ChainError> {
     Ok(field[0])
 }
 
-fn field_timestamp(field: &[u8]) -> Result<DateTime<Utc>, ChainError> {
+fn field_timestamp(field: &[u8]) -> Result<Timestamp, ChainError> {
     let bytes: [u8; 8] = field.try_into().map_err(|_| ChainError::Malformed)?;
     let micros = i64::from_be_bytes(bytes);
-    DateTime::<Utc>::from_timestamp_micros(micros).ok_or(ChainError::Malformed)
+    Timestamp::from_micros(micros).ok_or(ChainError::Malformed)
 }
 
 /// Encode `permissions` as a 4-byte big-endian count followed by each `as_str()`, sorted, each
@@ -268,8 +268,8 @@ impl AgentCertificate {
         put(&mut out, self.subject_global_id.as_bytes());
         put(&mut out, &self.subject_signing_key);
         put(&mut out, &self.subject_sealing_key);
-        put(&mut out, &self.not_before.timestamp_micros().to_be_bytes());
-        put(&mut out, &self.not_after.timestamp_micros().to_be_bytes());
+        put(&mut out, &self.not_before.micros().to_be_bytes());
+        put(&mut out, &self.not_after.micros().to_be_bytes());
         put_permissions(&mut out, &self.permissions);
         put(&mut out, &[self.may_delegate]);
         out
@@ -364,7 +364,7 @@ pub struct Revocation {
     pub serial: [u8; 16],
     /// Lowercase hex SHA-256 of the issuer's public key.
     pub issuer_key_id: String,
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
     pub reason: String,
     pub signature: [u8; 64],
 }
@@ -378,7 +378,7 @@ impl Revocation {
         put(&mut out, &[self.version]);
         put(&mut out, &self.serial);
         put(&mut out, self.issuer_key_id.as_bytes());
-        put(&mut out, &self.issued_at.timestamp_micros().to_be_bytes());
+        put(&mut out, &self.issued_at.micros().to_be_bytes());
         put(&mut out, self.reason.as_bytes());
         out
     }
@@ -547,7 +547,7 @@ pub fn validate_chain(
     chain: &[AgentCertificate],
     account_keys: &dyn Fn(&str) -> Option<[u8; 32]>,
     revoked: &dyn RevocationLookup,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VerifiedChain, ChainError> {
     // Rule 1: the chain is non-empty.
     let Some(root) = chain.last() else {
@@ -684,8 +684,8 @@ mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
 
-    fn t(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_700_000_000 + secs, 0).expect("valid timestamp")
+    fn t(secs: i64) -> Timestamp {
+        Timestamp::from_secs(1_700_000_000 + secs).expect("valid timestamp")
     }
 
     fn key(seed: u8) -> SigningKey {

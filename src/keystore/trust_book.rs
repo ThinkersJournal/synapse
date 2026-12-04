@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{KeystoreError, Result, ensure_dir, exists, read_checked, replace, valid_name};
@@ -47,8 +47,8 @@ pub struct BookKnock {
     pub account_key_id: Option<String>,
     /// Why it was kept out (the verdict's name).
     pub reason: String,
-    pub first_seen: DateTime<Utc>,
-    pub last_seen: DateTime<Utc>,
+    pub first_seen: Timestamp,
+    pub last_seen: Timestamp,
     pub count: u64,
 }
 
@@ -60,7 +60,7 @@ pub struct PinnedAccount {
     pub key_id: String,
     /// The public key, lowercase hex (32 bytes).
     pub public_key_hex: String,
-    pub pinned_at: DateTime<Utc>,
+    pub pinned_at: Timestamp,
 }
 
 /// Why a pin was refused. Nothing is written for any of them.
@@ -151,7 +151,7 @@ impl TrustBook {
         sender_key_id: &str,
         account_key_id: Option<&str>,
         reason: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<()> {
         let mut knocks: Vec<BookKnock> = self.read(KNOCKS, ITEM_KNOCKS)?;
         let claimed = cut(claimed_global_id);
@@ -213,7 +213,7 @@ impl TrustBook {
         label: &str,
         public_key: [u8; 32],
         confirm_key_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> std::result::Result<PinnedAccount, PinError> {
         if !valid_name(label) {
             return Err(PinError::BadLabel);

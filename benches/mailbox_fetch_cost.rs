@@ -8,16 +8,17 @@
 
 use std::time::Instant;
 
-use chrono::Duration;
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{MailConfig, Mailbox, RedbStore};
+use synapse::time::SignedDuration;
 
 fn main() {
     for total in [1_000usize, 5_000, 10_000] {
         let dir = tempfile::tempdir().unwrap();
         let store = RedbStore::open(&dir.path().join("mailbox.redb")).unwrap();
         let config = MailConfig::default();
-        let mut mb = Mailbox::open(store, config, suite::t0() - Duration::seconds(1)).unwrap();
+        let mut mb =
+            Mailbox::open(store, config, suite::t0() - SignedDuration::from_secs(1)).unwrap();
         let ids = suite::Ids::new();
         let body = vec![b'x'; 1024];
         let now = suite::t0();

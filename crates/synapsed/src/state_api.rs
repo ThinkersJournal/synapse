@@ -12,7 +12,7 @@ use synapse::state::{
 
 use super::{
     ApiError, Arc, Bytes, Deserialize, HeaderMap, IntoResponse, Response, SecurityEventKind,
-    Session, Shared, StatusCode, Uri, Utc, authed, json, parse, query_param,
+    Session, Shared, StatusCode, Uri, authed, json, parse, query_param,
 };
 
 /// The caller as the session's certificate describes it: never a field of the request.
@@ -84,7 +84,7 @@ fn reply(value: serde_json::Value) -> Response {
 #[serde(deny_unknown_fields)]
 struct SigIn {
     nonce: String,
-    signed_at: chrono::DateTime<Utc>,
+    signed_at: synapse::time::Timestamp,
     signature: String,
 }
 
@@ -123,7 +123,7 @@ fn checked_sig<T: serde::Serialize>(
     let Some(sig) = sig else {
         return Ok(None);
     };
-    let now = Utc::now();
+    let now = synapse::time::Timestamp::now();
     let nonce_ok = sig.nonce.len() == 32 && synapse::state::sig_unhex(&sig.nonce).is_some();
     let sig_ok = sig.signature.len() == 128 && synapse::state::sig_unhex(&sig.signature).is_some();
     if !nonce_ok || !sig_ok {
@@ -155,7 +155,8 @@ fn checked_sig<T: serde::Serialize>(
         let mut seen = shared.write_nonces.lock().map_err(|_| {
             ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable", "lock")
         })?;
-        let horizon = now - chrono::Duration::seconds(synapse::state::WRITE_WINDOW_SECS * 2);
+        let horizon =
+            now - synapse::time::SignedDuration::from_secs(synapse::state::WRITE_WINDOW_SECS * 2);
         seen.retain(|_, at| *at > horizon);
         if seen.contains_key(&sig.nonce) {
             return Err(bad_signature(shared, session, "signature already used"));
@@ -189,7 +190,7 @@ pub(crate) async fn create(
     let sig = checked_sig(&shared, &session, sig, "create", "-", 0, &new)?;
     let record = shared
         .state
-        .create_signed(&caller(&session), new, sig, Utc::now())
+        .create_signed(&caller(&session), new, sig, synapse::time::Timestamp::now())
         .map_err(|e| refuse(&shared, &session, "create", e))?;
     shared.state_nudge.notify_one();
     Ok(reply(json!({ "record": record })))
@@ -206,7 +207,7 @@ pub(crate) async fn get(
     // A record the caller may not see is answered like one that does not exist.
     match shared
         .state
-        .get_view(&caller(&session), &id, Utc::now())
+        .get_view(&caller(&session), &id, synapse::time::Timestamp::now())
         .map_err(|e| refuse(&shared, &session, "get", e))?
     {
         Some((record, derived)) => Ok(reply(json!({ "record": with_derived(&record, &derived) }))),
@@ -236,7 +237,7 @@ pub(crate) async fn list(
     filter.party = query_param(&uri, "party");
     let records: Vec<serde_json::Value> = shared
         .state
-        .list_views(&caller(&session), &filter, Utc::now())
+        .list_views(&caller(&session), &filter, synapse::time::Timestamp::now())
         .map_err(|e| refuse(&shared, &session, "list", e))?
         .iter()
         .map(|(record, derived)| with_derived(record, derived))
@@ -283,7 +284,7 @@ pub(crate) async fn patch(
             body.expected_revision,
             body.patch,
             sig,
-            Utc::now(),
+            synapse::time::Timestamp::now(),
         )
         .map_err(|e| refuse(&shared, &session, "patch", e))?;
     shared.state_nudge.notify_one();
@@ -323,10 +324,16 @@ pub(crate) async fn facts(
     let count = body.reports.len();
     shared
         .state
-        .report_facts(&caller(&session), body.reports, Utc::now())
+        .report_facts(
+            &caller(&session),
+            body.reports,
+            synapse::time::Timestamp::now(),
+        )
         .map_err(|e| refuse(&shared, &session, "facts", e))?;
     // A report may flip a condition: tell the parties now rather than at the next minute.
-    let _ = shared.state.refresh_derived(Utc::now());
+    let _ = shared
+        .state
+        .refresh_derived(synapse::time::Timestamp::now());
     shared.state_nudge.notify_one();
     Ok(reply(json!({ "recorded": count })))
 }

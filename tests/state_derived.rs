@@ -3,14 +3,14 @@
 //! a checker reports, readers see `satisfied` / `stale` / `last_verified` / `unblocked` computed
 //! from those reports, and nobody can type a fact.
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use synapse::state::{
     Blocker, Caller, Condition, FactReport, FactSpec, Filter, Look, MemoryState, NewRecord, Op,
     Patch, Staleness, State, StateError, StateStore,
 };
+use synapse::time::{SignedDuration, Timestamp};
 
-fn t(n: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 24, 12, 0, 0).unwrap() + Duration::minutes(n)
+fn t(n: i64) -> Timestamp {
+    "2026-10-24T12:00:00Z".parse::<Timestamp>().unwrap() + SignedDuration::from_mins(n)
 }
 
 fn caller(role: &str) -> Caller {
@@ -76,7 +76,7 @@ fn absent(f: &str) -> FactReport {
     }
 }
 
-fn view<S: StateStore>(s: &S, id: &str, now: DateTime<Utc>) -> synapse::state::Derived {
+fn view<S: StateStore>(s: &S, id: &str, now: Timestamp) -> synapse::state::Derived {
     s.get_view(&caller("alpha"), id, now).unwrap().unwrap().1
 }
 
@@ -564,7 +564,7 @@ fn a_kind_can_have_its_own_staleness_limit() {
     let mut staleness = Staleness::default();
     staleness
         .per_kind
-        .insert("pr_state".to_string(), Duration::minutes(10));
+        .insert("pr_state".to_string(), SignedDuration::from_mins(10));
     let s = MemoryState::in_memory().with_staleness(staleness);
     let a = caller("alpha");
     let r = s

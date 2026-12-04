@@ -8,12 +8,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use chrono::{Duration, Utc};
 use ed25519_dalek::SigningKey;
 use synapse::CryptoManager;
 use synapse::certificate::Revocation;
 use synapse::security_events::{LimiterConfig, SecurityEvent, SecurityEventKind, SecuritySink};
 use synapse::sender_auth::TrustStore;
+use synapse::time::{SignedDuration, Timestamp};
 use synapse::transport::{
     KnockLimits, TransportManager, TransportManagerBuilder, TransportType, UdpTransportFactory,
 };
@@ -74,11 +74,11 @@ fn unsigned_from(claimed: &str) -> SecureMessage {
 fn limiter(free_failures: u32) -> LimiterConfig {
     LimiterConfig {
         free_failures,
-        window: Duration::minutes(5),
-        base_delay: Duration::hours(1),
-        max_delay: Duration::hours(1),
+        window: SignedDuration::from_mins(5),
+        base_delay: SignedDuration::from_hours(1),
+        max_delay: SignedDuration::from_hours(1),
         lockout_after: u32::MAX,
-        lockout: Duration::zero(),
+        lockout: SignedDuration::ZERO,
         max_keys: 100,
     }
 }
@@ -87,7 +87,7 @@ fn limits(per_sender: u32, per_source: u32) -> KnockLimits {
     KnockLimits {
         per_sender: limiter(per_sender),
         per_source: limiter(per_source),
-        event_interval: Duration::zero(),
+        event_interval: SignedDuration::ZERO,
     }
 }
 
@@ -347,7 +347,7 @@ fn revocation(signer: &SigningKey, serial: u8) -> Revocation {
             version: 1,
             serial: [serial; 16],
             issuer_key_id: synapse::sender_auth::key_id(&signer.verifying_key().to_bytes()),
-            issued_at: Utc::now(),
+            issued_at: Timestamp::now(),
             reason: "test".to_string(),
             signature: [0u8; 64],
         },

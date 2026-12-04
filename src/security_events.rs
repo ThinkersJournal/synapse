@@ -7,7 +7,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 /// The longest text field an event carries, in characters.
@@ -45,7 +45,7 @@ pub enum SecurityEventKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SecurityEvent {
     /// When it happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What kind of occurrence.
     pub kind: SecurityEventKind,
     /// Where, for example `synapsed/bearer`.
@@ -61,7 +61,7 @@ pub struct SecurityEvent {
 impl SecurityEvent {
     /// Builds an event; every text field passes through [`sanitize`].
     pub fn new(
-        at: DateTime<Utc>,
+        at: Timestamp,
         kind: SecurityEventKind,
         surface: &str,
         subject: &str,
@@ -116,16 +116,16 @@ pub struct LimiterConfig {
     /// Failures allowed in `window` before any delay.
     pub free_failures: u32,
     /// Failures older than this stop counting.
-    pub window: Duration,
+    pub window: SignedDuration,
     /// The first delay once over `free_failures`.
-    pub base_delay: Duration,
+    pub base_delay: SignedDuration,
     /// The delay doubles per extra failure, capped here.
-    pub max_delay: Duration,
+    pub max_delay: SignedDuration,
     /// Failures in `window` that lock the key. Attempts reserved with `try_reserve` count toward it
     /// while in flight, so zero refuses every reserved attempt.
     pub lockout_after: u32,
     /// How long a lockout lasts.
-    pub lockout: Duration,
+    pub lockout: SignedDuration,
     /// Bound on tracked keys. When full, the least recently failed eighth is evicted at once. A key
     /// with an attempt in flight is never evicted, so the map can exceed this by the number of
     /// such keys, which the callers' concurrency bounds.
@@ -136,11 +136,11 @@ impl Default for LimiterConfig {
     fn default() -> Self {
         Self {
             free_failures: 5,
-            window: Duration::minutes(5),
-            base_delay: Duration::seconds(1),
-            max_delay: Duration::seconds(60),
+            window: SignedDuration::from_mins(5),
+            base_delay: SignedDuration::from_secs(1),
+            max_delay: SignedDuration::from_secs(60),
             lockout_after: 20,
-            lockout: Duration::minutes(15),
+            lockout: SignedDuration::from_mins(15),
             max_keys: 10_000,
         }
     }
@@ -152,24 +152,24 @@ pub enum Verdict {
     /// Proceed.
     Allow,
     /// Wait this long first.
-    Delay(Duration),
+    Delay(SignedDuration),
     /// Refuse until the given time.
     Refuse {
         /// When the lockout ends.
-        until: DateTime<Utc>,
+        until: Timestamp,
     },
 }
 
 #[derive(Debug, Default)]
 struct Entry {
-    failures: VecDeque<DateTime<Utc>>,
-    locked_until: Option<DateTime<Utc>>,
+    failures: VecDeque<Timestamp>,
+    locked_until: Option<Timestamp>,
     /// Attempts reserved by `try_reserve` and not yet released.
     in_flight: u32,
 }
 
 impl Entry {
-    fn last_failure(&self) -> Option<DateTime<Utc>> {
+    fn last_failure(&self) -> Option<Timestamp> {
         self.failures.back().copied()
     }
 }
@@ -196,16 +196,16 @@ impl FailureLimiter {
     }
 
     /// The delay owed after `count` failures in the window (zero while within the free budget).
-    fn delay_for(&self, count: u32) -> Duration {
+    fn delay_for(&self, count: u32) -> SignedDuration {
         if count <= self.config.free_failures {
-            return Duration::zero();
+            return SignedDuration::ZERO;
         }
         let doublings = (count - self.config.free_failures - 1).min(30);
         let scaled = self.config.base_delay * (1i32 << doublings);
         scaled.min(self.config.max_delay)
     }
 
-    fn prune(&self, entry: &mut Entry, now: DateTime<Utc>) {
+    fn prune(&self, entry: &mut Entry, now: Timestamp) {
         if entry.locked_until.is_some_and(|until| now >= until) {
             entry.locked_until = None;
             entry.failures.clear();
@@ -219,7 +219,7 @@ impl FailureLimiter {
         }
     }
 
-    fn verdict(&self, entry: &Entry, now: DateTime<Utc>) -> Verdict {
+    fn verdict(&self, entry: &Entry, now: Timestamp) -> Verdict {
         if let Some(until) = entry.locked_until {
             return Verdict::Refuse { until };
         }
@@ -228,7 +228,7 @@ impl FailureLimiter {
             return Verdict::Allow;
         };
         let remaining = last + self.delay_for(count) - now;
-        if remaining > Duration::zero() {
+        if remaining > SignedDuration::ZERO {
             Verdict::Delay(remaining)
         } else {
             Verdict::Allow
@@ -243,7 +243,7 @@ impl FailureLimiter {
     /// A key still locked out is evicted only if every tracked key is: otherwise an attacker could
     /// clear its own lockout by spraying fresh keys until it was evicted. A key with an attempt in
     /// flight is never evicted: its release would land on a later attempt's slot.
-    fn evict(&self, entries: &mut HashMap<String, Entry>, now: DateTime<Utc>) {
+    fn evict(&self, entries: &mut HashMap<String, Entry>, now: Timestamp) {
         let locked = |e: &Entry| e.locked_until.is_some_and(|until| now < until);
         let mut order: Vec<_> = entries
             .iter()
@@ -267,7 +267,7 @@ impl FailureLimiter {
     }
 
     /// Before an attempt: `Allow`, or `Delay`/`Refuse` if the key is over its budget or locked.
-    pub fn check(&self, key: &str, now: DateTime<Utc>) -> Verdict {
+    pub fn check(&self, key: &str, now: Timestamp) -> Verdict {
         let mut entries = self.lock();
         let Some(entry) = entries.get_mut(key) else {
             return Verdict::Allow;
@@ -278,7 +278,7 @@ impl FailureLimiter {
 
     /// After a failed attempt: records it and returns the verdict for the next attempt. The second
     /// value is true only on the failure that first locks the key.
-    pub fn record_failure(&self, key: &str, now: DateTime<Utc>) -> (Verdict, bool) {
+    pub fn record_failure(&self, key: &str, now: Timestamp) -> (Verdict, bool) {
         let mut entries = self.lock();
         if !entries.contains_key(key)
             && self.config.max_keys > 0
@@ -306,7 +306,7 @@ impl FailureLimiter {
     /// between checking and recording must reserve rather than `check`: otherwise every attempt
     /// already past `check` is invisible to the others, and each can land past the lockout. False if
     /// the key is locked, or if its failures plus the attempts in flight reach `lockout_after`.
-    pub fn try_reserve(&self, key: &str, now: DateTime<Utc>) -> bool {
+    pub fn try_reserve(&self, key: &str, now: Timestamp) -> bool {
         let mut entries = self.lock();
         if !entries.contains_key(key)
             && self.config.max_keys > 0
@@ -361,17 +361,17 @@ pub struct AlertConfig {
     /// Events for one `(kind, surface, subject)` that trigger a threshold alert.
     pub threshold: u32,
     /// The window those events must fall in.
-    pub threshold_window: Duration,
+    pub threshold_window: SignedDuration,
     /// At most one alert per `(kind, surface)` in this period; the rest are held for a digest.
-    pub coalesce: Duration,
+    pub coalesce: SignedDuration,
 }
 
 impl Default for AlertConfig {
     fn default() -> Self {
         Self {
             threshold: 10,
-            threshold_window: Duration::minutes(5),
-            coalesce: Duration::minutes(15),
+            threshold_window: SignedDuration::from_mins(5),
+            coalesce: SignedDuration::from_mins(15),
         }
     }
 }
@@ -404,14 +404,14 @@ pub struct Alert {
 
 #[derive(Debug, Default)]
 struct Pair {
-    last_alert: Option<DateTime<Utc>>,
+    last_alert: Option<Timestamp>,
     held: u32,
     held_first: Option<SecurityEvent>,
 }
 
 #[derive(Default)]
 struct PolicyState {
-    recent: HashMap<(SecurityEventKind, String, String), VecDeque<DateTime<Utc>>>,
+    recent: HashMap<(SecurityEventKind, String, String), VecDeque<Timestamp>>,
     pairs: HashMap<(SecurityEventKind, String), Pair>,
 }
 
@@ -505,7 +505,7 @@ impl AlertPolicy {
     }
 
     /// Called periodically; returns a digest for each `(kind, surface)` pair whose held events are due.
-    pub fn flush(&self, now: DateTime<Utc>) -> Vec<Alert> {
+    pub fn flush(&self, now: Timestamp) -> Vec<Alert> {
         let mut state = self
             .state
             .lock()
@@ -540,7 +540,7 @@ const MAX_GATE_PAIRS: usize = 1_024;
 
 #[derive(Default)]
 struct GateEntry {
-    last_written: Option<DateTime<Utc>>,
+    last_written: Option<Timestamp>,
     held_back: u32,
 }
 
@@ -549,13 +549,13 @@ struct GateEntry {
 /// subject can be attacker-chosen. This keeps a flood on one surface from rotating every other
 /// surface's evidence out of a size-capped sink.
 pub struct EventGate {
-    interval: Duration,
+    interval: SignedDuration,
     state: Mutex<HashMap<(SecurityEventKind, String), GateEntry>>,
 }
 
 impl EventGate {
     /// A gate with the given interval; zero passes everything.
-    pub fn new(interval: Duration) -> Self {
+    pub fn new(interval: SignedDuration) -> Self {
         Self {
             interval,
             state: Mutex::new(HashMap::new()),
@@ -569,9 +569,9 @@ impl EventGate {
         kind: SecurityEventKind,
         surface: &str,
         detail: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<String> {
-        if self.interval <= Duration::zero() {
+        if self.interval <= SignedDuration::ZERO {
             return Some(detail.to_string());
         }
         let mut state = self

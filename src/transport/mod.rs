@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Removed unexpected cfg feature condition
-use chrono;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 /// Multi-transport layer for EMRP
@@ -171,7 +170,7 @@ pub struct ConnectionOffer {
     // Common fields
     pub capabilities: Vec<String>,
     pub public_key: String,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: crate::time::Timestamp,
     pub priority: u8, // 0-255, higher = more preferred
 
     // WASM-specific endpoints

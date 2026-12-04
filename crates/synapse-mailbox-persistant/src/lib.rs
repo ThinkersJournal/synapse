@@ -21,7 +21,6 @@
 pub mod lease;
 pub mod needs;
 
-use chrono::{DateTime, Utc};
 use persistant_kv::choose::{Durability, declared_durability};
 use persistant_kv::{BatchOp, KvBackend, KvOnRelational};
 use serde::{Deserialize, Serialize};
@@ -37,6 +36,7 @@ use synapse::mailbox::{
 };
 use synapse::roles::RolesState;
 use synapse::rooms::RoomsState;
+use synapse::time::Timestamp;
 use tokio::runtime::Runtime;
 
 /// How many lost races one `write` tolerates before giving up.
@@ -100,7 +100,7 @@ impl SqliteMailStore {
                 step_line(
                     &path,
                     what,
-                    Utc::now(),
+                    Timestamp::now(),
                     now.duration_since(last.replace(now)),
                     now.duration_since(begun)
                 )
@@ -156,14 +156,14 @@ impl SqliteMailStore {
 fn step_line(
     path: &Path,
     what: &str,
-    at: DateTime<Utc>,
+    at: Timestamp,
     since_previous: std::time::Duration,
     since_begun: std::time::Duration,
 ) -> String {
     format!(
         "synapse: mail store {}: {what} at {} (+{:.0?} since the previous step, {:.0?} since the open began)",
         path.display(),
-        at.format("%Y-%m-%dT%H:%M:%S%.3fZ"),
+        at.to_rfc3339_millis(),
         since_previous,
         since_begun
     )
@@ -348,7 +348,7 @@ struct Meta {
     to: String,
     from: String,
     seq: u64,
-    enqueued_at: DateTime<Utc>,
+    enqueued_at: Timestamp,
     lease: Option<Lease>,
     attempts: u32,
     body_len: u64,
@@ -601,7 +601,7 @@ impl<K: KvBackend + Send + Sync + 'static> MailTxn for Tx<'_, K> {
     fn scan_leases(
         &self,
         role: &str,
-        visit: &mut dyn FnMut(DateTime<Utc>, Option<&Lease>),
+        visit: &mut dyn FnMut(Timestamp, Option<&Lease>),
     ) -> Result<(), StoreError> {
         self.for_each_meta(role, &mut |meta| {
             visit(meta.enqueued_at, meta.lease.as_ref());
@@ -613,7 +613,7 @@ impl<K: KvBackend + Send + Sync + 'static> MailTxn for Tx<'_, K> {
         &self,
         role: &str,
         epoch: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
         visit: &mut dyn FnMut(&Stored) -> bool,
     ) -> Result<(), StoreError> {
         // Two ordered streams, merged by seq: messages never leased (all free) and leased ones
@@ -668,7 +668,7 @@ impl<K: KvBackend + Send + Sync + 'static> MailTxn for Tx<'_, K> {
         &self,
         role: &str,
         epoch: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<QueueDepth, StoreError> {
         let (total, _) = self.counts(role)?;
         let total = usize::try_from(total).unwrap_or(usize::MAX);
@@ -785,24 +785,24 @@ impl<K: KvBackend + Send + Sync + 'static> MailTxn for Tx<'_, K> {
         )
     }
 
-    fn acked_at(&self, role: &str, id: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+    fn acked_at(&self, role: &str, id: &str) -> Result<Option<Timestamp>, StoreError> {
         let key = format!("{}/a/{}/{}", self.st.ns, hex(role), hex(id));
         self.get(&key)?
             .map(|r| serde_json::from_slice(&r).map_err(|e| se("decode", e)))
             .transpose()
     }
 
-    fn record_ack(&mut self, role: &str, id: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+    fn record_ack(&mut self, role: &str, id: &str, at: Timestamp) -> Result<(), StoreError> {
         let key = format!("{}/a/{}/{}", self.st.ns, hex(role), hex(id));
         let raw = serde_json::to_vec(&at).map_err(|e| se("encode", e))?;
         self.stage(key, raw);
         Ok(())
     }
 
-    fn sweep_acked(&mut self, before: DateTime<Utc>) -> Result<usize, StoreError> {
+    fn sweep_acked(&mut self, before: Timestamp) -> Result<usize, StoreError> {
         let mut old = Vec::new();
         self.for_each(&format!("{}/a/", self.st.ns), &mut |k, raw| {
-            let at: DateTime<Utc> = serde_json::from_slice(raw).map_err(|e| se("decode", e))?;
+            let at: Timestamp = serde_json::from_slice(raw).map_err(|e| se("decode", e))?;
             if at < before {
                 old.push(k.to_string());
             }
@@ -830,7 +830,7 @@ impl<K: KvBackend + Send + Sync + 'static> MailTxn for Tx<'_, K> {
         Ok(roles)
     }
 
-    fn all_acked(&self) -> Result<Vec<(String, String, DateTime<Utc>)>, StoreError> {
+    fn all_acked(&self) -> Result<Vec<(String, String, Timestamp)>, StoreError> {
         let prefix = format!("{}/a/", self.st.ns);
         let mut out = Vec::new();
         self.for_each(&prefix, &mut |k, raw| {
@@ -976,9 +976,7 @@ mod tests {
 
     #[test]
     fn a_step_line_carries_its_clock_and_both_elapsed_times() {
-        let at = DateTime::parse_from_rfc3339("2026-10-29T20:11:28.123456Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let at = "2026-10-29T20:11:28.123456Z".parse().unwrap();
         let line = step_line(
             Path::new("home/mailbox.sqlite"),
             "runtime started",

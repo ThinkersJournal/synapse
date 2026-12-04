@@ -56,7 +56,7 @@ async fn a_running_daemon_publishes_its_request_latency_for_clients() {
     assert!(
         seen["at"]
             .as_str()
-            .is_some_and(|t| t.parse::<chrono::DateTime<chrono::Utc>>().is_ok()),
+            .is_some_and(|t| t.parse::<synapse::time::Timestamp>().is_ok()),
         "{seen}"
     );
     let _ = stop.send(());

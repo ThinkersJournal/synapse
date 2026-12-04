@@ -32,7 +32,7 @@ macro_rules! report_error {
     };
 }
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -76,7 +76,7 @@ pub struct ErrorReport {
     pub id: String,
 
     /// When the error occurred
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Source system or component
     pub source: ErrorSource,
@@ -180,7 +180,7 @@ impl ErrorTelemetry {
         // Create the error report
         let error = ErrorReport {
             id: UuidWrapper::new(Uuid::new_v4()).to_string(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             source,
             severity,
             message: message.to_string(),

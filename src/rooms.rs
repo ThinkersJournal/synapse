@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Rooms one account may hold (`docs/ROOMS_DESIGN.md` section 10).
@@ -44,7 +44,7 @@ pub enum DefaultSend {
 /// A joined role (filled from R2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
-    pub joined_at: DateTime<Utc>,
+    pub joined_at: Timestamp,
     pub can_send: bool,
     #[serde(default)]
     pub mention_only: bool,
@@ -52,7 +52,7 @@ pub struct Member {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Room {
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// The global id of the role that created it, or `account` when the account holder did.
     pub creator: String,
     #[serde(default)]
@@ -129,7 +129,7 @@ impl RoomsState {
         &mut self,
         global_id: &str,
         creator: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         role_exists: bool,
     ) -> Result<(), RoomError> {
         if !valid_room_id(global_id) {
@@ -209,7 +209,7 @@ impl RoomsState {
         &mut self,
         global_id: &str,
         joiner: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, RoomError> {
         let room = self.rooms.get_mut(global_id).ok_or(RoomError::Unknown)?;
         if room.banned.contains(joiner) {
@@ -342,8 +342,8 @@ pub fn valid_room_id(global_id: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn now() -> DateTime<Utc> {
-        Utc::now()
+    fn now() -> Timestamp {
+        Timestamp::now()
     }
 
     #[test]

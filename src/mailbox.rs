@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Mutex;
 
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::certificate::RevocationLookup;
@@ -30,11 +30,11 @@ use crate::rooms::{DefaultSend, JoinPolicy, RoomError, RoomsState};
 /// Bounds and timings (PM-approved defaults, spec §4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailConfig {
-    pub default_lease: Duration,
-    pub min_lease: Duration,
-    pub max_lease: Duration,
+    pub default_lease: SignedDuration,
+    pub min_lease: SignedDuration,
+    pub max_lease: SignedDuration,
     /// How long acked history (and with it, dedupe of resends) is kept.
-    pub retention: Duration,
+    pub retention: SignedDuration,
     /// Per role, counting queued (unacked) messages.
     pub max_messages: usize,
     /// Per role, counting queued envelope body bytes.
@@ -51,7 +51,7 @@ pub struct MailConfig {
     /// (or `max_deliveries`, if smaller) and whose last lease has run out is set aside in the dead
     /// set and reported by [`Mailbox::dead_exhausted`]. The sum of the gaps is the total time a
     /// sender waits before it is told.
-    pub redelivery_gaps: Vec<Duration>,
+    pub redelivery_gaps: Vec<SignedDuration>,
     /// The sender (a global id) whose messages are delivered once: leased once, and set aside
     /// quietly when that lease runs out, never redelivered and never brought back by a claim. The
     /// daemon sets it to its own notice sender, so a notice (`[UNACKED]`) does not keep arriving
@@ -61,7 +61,7 @@ pub struct MailConfig {
     /// counted from when it was enqueued. An unread message then ends in the dead set and its
     /// sender is told, like one whose deliveries ran out (docs/MESSAGING_SEMANTICS_DESIGN.md
     /// section 3). A message leased at that moment is left alone until its lease runs out.
-    pub ttl: Option<Duration>,
+    pub ttl: Option<SignedDuration>,
 }
 
 impl MailConfig {
@@ -85,7 +85,7 @@ impl MailConfig {
     }
 
     /// How long a message already leased `attempts` times stays hidden when leased again.
-    fn gap_for(&self, attempts: u32) -> Option<Duration> {
+    fn gap_for(&self, attempts: u32) -> Option<SignedDuration> {
         let last = self.redelivery_gaps.len().checked_sub(1)?;
         self.redelivery_gaps
             .get(usize::try_from(attempts).map_or(last, |n| n.min(last)))
@@ -101,7 +101,7 @@ pub struct Exhausted {
     /// The role that sent it (a global id), who should be told.
     pub from: String,
     pub message_id: String,
-    pub enqueued_at: DateTime<Utc>,
+    pub enqueued_at: Timestamp,
     /// How many times it was leased.
     pub attempts: u32,
     /// The sender asked for fire and forget: set aside quietly, nobody is told.
@@ -113,10 +113,10 @@ pub struct Exhausted {
 impl Default for MailConfig {
     fn default() -> Self {
         MailConfig {
-            default_lease: Duration::seconds(60),
-            min_lease: Duration::seconds(5),
-            max_lease: Duration::minutes(15),
-            retention: Duration::days(7),
+            default_lease: SignedDuration::from_secs(60),
+            min_lease: SignedDuration::from_secs(5),
+            max_lease: SignedDuration::from_mins(15),
+            retention: SignedDuration::from_hours(24 * 7),
             max_messages: 10_000,
             max_bytes: 64 * 1024 * 1024,
             max_deliveries: 10,
@@ -192,7 +192,7 @@ pub enum Fanout {
 fn enqueue_in(
     txn: &mut dyn MailTxn,
     env: &Envelope,
-    now: DateTime<Utc>,
+    now: Timestamp,
     config: &MailConfig,
 ) -> Result<Fanout, MailError> {
     let role = env.to.as_str();
@@ -247,7 +247,7 @@ fn dead_role(role: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lease {
     pub epoch: u64,
-    pub until: DateTime<Utc>,
+    pub until: Timestamp,
 }
 
 /// A queued message as a store keeps it.
@@ -256,7 +256,7 @@ pub struct Stored {
     pub envelope: Envelope,
     /// Enqueue order across the whole store; fetch returns ascending `seq`.
     pub seq: u64,
-    pub enqueued_at: DateTime<Utc>,
+    pub enqueued_at: Timestamp,
     pub lease: Option<Lease>,
     /// How many times it has been leased.
     pub attempts: u32,
@@ -266,8 +266,8 @@ pub struct Stored {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delivery {
     pub envelope: Envelope,
-    pub enqueued_at: DateTime<Utc>,
-    pub lease_until: DateTime<Utc>,
+    pub enqueued_at: Timestamp,
+    pub lease_until: Timestamp,
     pub attempts: u32,
     /// An earlier lease on this message had run out by its deadline (as opposed to being voided by
     /// a takeover, or there being none). Lets a caller count expiries apart from takeovers.
@@ -310,18 +310,18 @@ pub struct Depth {
     /// Messages that reached `max_deliveries` and were set aside (see [`Mailbox::dead_letters`]).
     /// Not in `queued` or `leased`, and not in `oldest_enqueued_at`.
     pub dead: usize,
-    pub oldest_enqueued_at: Option<DateTime<Utc>>,
+    pub oldest_enqueued_at: Option<Timestamp>,
 }
 
 /// [`Mailbox::waiting_senders`]: per role, per sender, how many messages wait and since when.
-pub type WaitingSenders = BTreeMap<String, BTreeMap<String, (usize, DateTime<Utc>)>>;
+pub type WaitingSenders = BTreeMap<String, BTreeMap<String, (usize, Timestamp)>>;
 
 /// What [`Mailbox::depths`] reads for one role: queued and leased counts and the oldest arrival.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QueueDepth {
     pub queued: usize,
     pub leased: usize,
-    pub oldest_enqueued_at: Option<DateTime<Utc>>,
+    pub oldest_enqueued_at: Option<Timestamp>,
 }
 
 /// A store failure, described without message contents.
@@ -442,7 +442,7 @@ impl std::error::Error for MailError {}
 
 /// Whether `epoch` may lease a message holding `lease` at `now`: it has none, it expired, or it
 /// belongs to an older epoch (a takeover voids it).
-pub fn is_free(lease: Option<&Lease>, epoch: u64, now: DateTime<Utc>) -> bool {
+pub fn is_free(lease: Option<&Lease>, epoch: u64, now: Timestamp) -> bool {
     match lease {
         None => true,
         Some(held) => held.until <= now || held.epoch != epoch,
@@ -461,7 +461,7 @@ pub trait MailTxn {
     fn scan_leases(
         &self,
         role: &str,
-        visit: &mut dyn FnMut(DateTime<Utc>, Option<&Lease>),
+        visit: &mut dyn FnMut(Timestamp, Option<&Lease>),
     ) -> Result<(), StoreError> {
         self.scan(role, &mut |stored| {
             visit(stored.enqueued_at, stored.lease.as_ref());
@@ -475,7 +475,7 @@ pub trait MailTxn {
         &self,
         role: &str,
         epoch: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
         visit: &mut dyn FnMut(&Stored) -> bool,
     ) -> Result<(), StoreError> {
         self.scan(role, &mut |stored| {
@@ -493,7 +493,7 @@ pub trait MailTxn {
         &self,
         role: &str,
         epoch: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<QueueDepth, StoreError> {
         let mut depth = QueueDepth::default();
         self.scan_leases(role, &mut |enqueued_at, lease| {
@@ -514,10 +514,10 @@ pub trait MailTxn {
     /// Insert, or replace by `envelope.message_id`.
     fn put(&mut self, role: &str, stored: Stored) -> Result<(), StoreError>;
     fn remove(&mut self, role: &str, id: &str) -> Result<(), StoreError>;
-    fn acked_at(&self, role: &str, id: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
-    fn record_ack(&mut self, role: &str, id: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+    fn acked_at(&self, role: &str, id: &str) -> Result<Option<Timestamp>, StoreError>;
+    fn record_ack(&mut self, role: &str, id: &str, at: Timestamp) -> Result<(), StoreError>;
     /// Delete acked history recorded before `before`; returns how many.
-    fn sweep_acked(&mut self, before: DateTime<Utc>) -> Result<usize, StoreError>;
+    fn sweep_acked(&mut self, before: Timestamp) -> Result<usize, StoreError>;
     fn next_seq(&mut self) -> Result<u64, StoreError>;
     fn roles(&self) -> Result<RolesState, StoreError>;
     fn set_roles(&mut self, state: &RolesState) -> Result<(), StoreError>;
@@ -543,7 +543,7 @@ pub trait MailTxn {
         Err(StoreError("this store cannot export its roles".into()))
     }
     /// Every acked-history entry: role, message id, when.
-    fn all_acked(&self) -> Result<Vec<(String, String, DateTime<Utc>)>, StoreError> {
+    fn all_acked(&self) -> Result<Vec<(String, String, Timestamp)>, StoreError> {
         Err(StoreError(
             "this store cannot export its acked history".into(),
         ))
@@ -598,7 +598,7 @@ pub struct MemoryStore {
 #[derive(Clone, Default)]
 struct MemState {
     queues: BTreeMap<String, BTreeMap<String, Stored>>,
-    acked: BTreeMap<(String, String), DateTime<Utc>>,
+    acked: BTreeMap<(String, String), Timestamp>,
     seq: u64,
     roles: RolesState,
     rooms: RoomsState,
@@ -674,16 +674,16 @@ impl MailTxn for MemState {
         Ok(())
     }
 
-    fn acked_at(&self, role: &str, id: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+    fn acked_at(&self, role: &str, id: &str) -> Result<Option<Timestamp>, StoreError> {
         Ok(self.acked.get(&(role.to_string(), id.to_string())).copied())
     }
 
-    fn record_ack(&mut self, role: &str, id: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+    fn record_ack(&mut self, role: &str, id: &str, at: Timestamp) -> Result<(), StoreError> {
         self.acked.insert((role.to_string(), id.to_string()), at);
         Ok(())
     }
 
-    fn sweep_acked(&mut self, before: DateTime<Utc>) -> Result<usize, StoreError> {
+    fn sweep_acked(&mut self, before: Timestamp) -> Result<usize, StoreError> {
         let len = self.acked.len();
         self.acked.retain(|_, at| *at >= before);
         Ok(len - self.acked.len())
@@ -698,7 +698,7 @@ impl MailTxn for MemState {
         Ok(self.queues.keys().cloned().collect())
     }
 
-    fn all_acked(&self) -> Result<Vec<(String, String, DateTime<Utc>)>, StoreError> {
+    fn all_acked(&self) -> Result<Vec<(String, String, Timestamp)>, StoreError> {
         Ok(self
             .acked
             .iter()
@@ -751,7 +751,7 @@ impl<S: MailStore> Mailbox<S> {
     ///
     /// # Errors
     /// [`MailError::DurabilityTooWeak`] when the store declares less than [`REQUIRED_DURABILITY`].
-    pub fn open(store: S, config: MailConfig, now: DateTime<Utc>) -> Result<Self, MailError> {
+    pub fn open(store: S, config: MailConfig, now: Timestamp) -> Result<Self, MailError> {
         let declared = store.durability();
         if declared < REQUIRED_DURABILITY {
             return Err(MailError::DurabilityTooWeak {
@@ -764,11 +764,7 @@ impl<S: MailStore> Mailbox<S> {
 
     /// [`Mailbox::open`] without the durability check: for tests and throwaway in-memory use,
     /// never for a daemon's persistent mailbox.
-    pub fn open_volatile(
-        store: S,
-        config: MailConfig,
-        now: DateTime<Utc>,
-    ) -> Result<Self, MailError> {
+    pub fn open_volatile(store: S, config: MailConfig, now: Timestamp) -> Result<Self, MailError> {
         let mut state = None;
         let mut rooms = RoomsState::default();
         store.read(&mut |txn| {
@@ -795,11 +791,11 @@ impl<S: MailStore> Mailbox<S> {
 
     /// Replace the redelivery back-off (see [`MailConfig::redelivery_gaps`]); empty turns it off.
     /// Set the queue time limit (see [`MailConfig::ttl`]).
-    pub fn set_ttl(&mut self, ttl: Option<Duration>) {
+    pub fn set_ttl(&mut self, ttl: Option<SignedDuration>) {
         self.config.ttl = ttl;
     }
 
-    pub fn set_redelivery_gaps(&mut self, gaps: Vec<Duration>) {
+    pub fn set_redelivery_gaps(&mut self, gaps: Vec<SignedDuration>) {
         self.config.redelivery_gaps = gaps;
     }
 
@@ -849,7 +845,7 @@ impl<S: MailStore> Mailbox<S> {
         &mut self,
         global_id: &str,
         creator: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), MailError> {
         self.change_rooms(|rooms, roles| {
             rooms.create(global_id, creator, now, roles.roles.contains_key(global_id))
@@ -895,7 +891,7 @@ impl<S: MailStore> Mailbox<S> {
         &mut self,
         global_id: &str,
         joiner: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, MailError> {
         let mut can_send = false;
         self.change_rooms(|rooms, _| {
@@ -971,7 +967,7 @@ impl<S: MailStore> Mailbox<S> {
     /// Every claimed role's [`Depth`] at `now` (S-1, the daemon's `list`). Changes nothing. A lease
     /// counts as leased only while `fetch` would withhold it: unexpired, and held by the role's
     /// current epoch.
-    pub fn depths(&self, now: DateTime<Utc>) -> Result<BTreeMap<String, Depth>, MailError> {
+    pub fn depths(&self, now: Timestamp) -> Result<BTreeMap<String, Depth>, MailError> {
         self.live()?;
         let roles = self.roles.snapshot();
         let mut out = BTreeMap::new();
@@ -1000,7 +996,7 @@ impl<S: MailStore> Mailbox<S> {
     /// only for roles already known to have mail. Changes nothing.
     pub fn depths_from(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         allowed: &dyn Fn(&str) -> bool,
     ) -> Result<BTreeMap<String, QueueDepth>, MailError> {
         self.live()?;
@@ -1040,7 +1036,7 @@ impl<S: MailStore> Mailbox<S> {
     /// For every role that has not retired: its queued (not currently leased) mail, as
     /// `sender -> (count, oldest arrival)`. Reads every message of a role, so call it only when some
     /// role is known to have queued mail. Changes nothing.
-    pub fn waiting_senders(&self, now: DateTime<Utc>) -> Result<WaitingSenders, MailError> {
+    pub fn waiting_senders(&self, now: Timestamp) -> Result<WaitingSenders, MailError> {
         self.live()?;
         let roles = self.roles.snapshot();
         let mut out = BTreeMap::new();
@@ -1050,7 +1046,7 @@ impl<S: MailStore> Mailbox<S> {
                 if record.retired_at.is_some() {
                     continue;
                 }
-                let mut senders: BTreeMap<String, (usize, DateTime<Utc>)> = BTreeMap::new();
+                let mut senders: BTreeMap<String, (usize, Timestamp)> = BTreeMap::new();
                 txn.scan(role, &mut |stored| {
                     let leased = stored
                         .lease
@@ -1103,7 +1099,7 @@ impl<S: MailStore> Mailbox<S> {
     /// bounds each role's queue; it cannot know which roles exist, so the number of roles is the
     /// caller's to bound. A resend of an acked message is a [`Enqueued::Duplicate`] for as long as
     /// acked history is retained, and is delivered again after [`Mailbox::sweep`] removes it.
-    pub fn enqueue(&mut self, env: Envelope, now: DateTime<Utc>) -> Result<Enqueued, MailError> {
+    pub fn enqueue(&mut self, env: Envelope, now: Timestamp) -> Result<Enqueued, MailError> {
         self.live()?;
         if !well_formed(&env) {
             return Err(MailError::Malformed);
@@ -1131,7 +1127,7 @@ impl<S: MailStore> Mailbox<S> {
     pub fn enqueue_many(
         &mut self,
         envs: &[Envelope],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<Fanout>, MailError> {
         self.live()?;
         if !envs.iter().all(well_formed) {
@@ -1156,7 +1152,7 @@ impl<S: MailStore> Mailbox<S> {
         req: &ClaimRequest,
         account_keys: &dyn Fn(&str) -> Option<[u8; 32]>,
         revoked: &dyn RevocationLookup,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Grant, MailError> {
         self.live()?;
         if let Some(leaf) = req.chain.first()
@@ -1188,9 +1184,9 @@ impl<S: MailStore> Mailbox<S> {
     /// retired. A failed write poisons the mailbox, as for a claim: memory and store disagree.
     pub fn maintain_roles(
         &mut self,
-        seen: &[(String, DateTime<Utc>)],
-        now: DateTime<Utc>,
-        ttl: chrono::Duration,
+        seen: &[(String, Timestamp)],
+        now: Timestamp,
+        ttl: SignedDuration,
     ) -> Result<Vec<String>, MailError> {
         self.live()?;
         let mut changed = false;
@@ -1218,7 +1214,7 @@ impl<S: MailStore> Mailbox<S> {
         &mut self,
         global_id: &str,
         retire: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, MailError> {
         self.live()?;
         let found = if retire {
@@ -1247,8 +1243,8 @@ impl<S: MailStore> Mailbox<S> {
         role: &str,
         epoch: u64,
         max: usize,
-        lease: Option<Duration>,
-        now: DateTime<Utc>,
+        lease: Option<SignedDuration>,
+        now: Timestamp,
     ) -> Result<Vec<Delivery>, MailError> {
         self.fetch_excluding(role, epoch, max, lease, now, &[])
     }
@@ -1262,8 +1258,8 @@ impl<S: MailStore> Mailbox<S> {
         role: &str,
         epoch: u64,
         max: usize,
-        lease: Option<Duration>,
-        now: DateTime<Utc>,
+        lease: Option<SignedDuration>,
+        now: Timestamp,
         exclude: &[String],
     ) -> Result<Vec<Delivery>, MailError> {
         self.live()?;
@@ -1349,7 +1345,7 @@ impl<S: MailStore> Mailbox<S> {
         role: &str,
         epoch: u64,
         message_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Acked, MailError> {
         self.live()?;
         self.roles
@@ -1405,7 +1401,7 @@ impl<S: MailStore> Mailbox<S> {
         role: &str,
         epoch: u64,
         message_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Nacked, MailError> {
         self.live()?;
         self.roles
@@ -1446,7 +1442,7 @@ impl<S: MailStore> Mailbox<S> {
     ///
     /// Acked history is outside the per-role queue bound and grows until swept, so the daemon
     /// (M5) must call this periodically (final review I4).
-    pub fn sweep(&mut self, now: DateTime<Utc>) -> Result<usize, MailError> {
+    pub fn sweep(&mut self, now: Timestamp) -> Result<usize, MailError> {
         self.live()?;
         let before = now - self.config.retention;
         let roles = self.roles.snapshot();
@@ -1500,7 +1496,7 @@ impl<S: MailStore> Mailbox<S> {
     /// that were set aside since the last call, this path's and the fetch path's, for the caller to
     /// tell their senders. Nothing is dropped: they sit in the dead set, visible in `list`, until the
     /// role next claims (see [`Mailbox::claim`]) or `requeue` puts one back.
-    pub fn dead_exhausted(&mut self, now: DateTime<Utc>) -> Result<Vec<Exhausted>, MailError> {
+    pub fn dead_exhausted(&mut self, now: Timestamp) -> Result<Vec<Exhausted>, MailError> {
         self.live()?;
         let config = self.config.clone();
         let roles = self.roles.snapshot();
@@ -1687,7 +1683,7 @@ mod redb_tables {
 struct Meta {
     message_id: String,
     from: String,
-    enqueued_at: DateTime<Utc>,
+    enqueued_at: Timestamp,
     lease: Option<Lease>,
     attempts: u32,
     body_len: u64,
@@ -1703,8 +1699,8 @@ fn store_err(what: &str) -> impl Fn(&dyn fmt::Display) -> StoreError + '_ {
 }
 
 #[cfg(feature = "mailbox-redb")]
-fn micros(at: DateTime<Utc>) -> i64 {
-    at.timestamp_micros()
+fn micros(at: Timestamp) -> i64 {
+    at.micros()
 }
 
 #[cfg(feature = "mailbox-redb")]
@@ -1958,7 +1954,7 @@ mod redb_migration_tests {
 
     fn rc26_with_one_lease(path: &std::path::Path) {
         let store = RedbStore::open(path).unwrap();
-        let at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let at = Timestamp::from_secs(1_800_000_000).unwrap();
         store
             .write(&mut |txn| {
                 txn.put(
@@ -2235,7 +2231,7 @@ impl MailTxn for RedbTxn<'_> {
         &self,
         role: &str,
         epoch: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
         visit: &mut dyn FnMut(&Stored) -> bool,
     ) -> Result<(), StoreError> {
         // Which messages `fetch` must withhold, from the fixed-width LEASES rows alone: held by this
@@ -2293,7 +2289,7 @@ impl MailTxn for RedbTxn<'_> {
     fn scan_leases(
         &self,
         role: &str,
-        visit: &mut dyn FnMut(DateTime<Utc>, Option<&Lease>),
+        visit: &mut dyn FnMut(Timestamp, Option<&Lease>),
     ) -> Result<(), StoreError> {
         let t = self
             .txn
@@ -2423,17 +2419,17 @@ impl MailTxn for RedbTxn<'_> {
         self.adjust_stats(role, -1, -i64::try_from(body_len).unwrap_or(i64::MAX))
     }
 
-    fn acked_at(&self, role: &str, id: &str) -> Result<Option<DateTime<Utc>>, StoreError> {
+    fn acked_at(&self, role: &str, id: &str) -> Result<Option<Timestamp>, StoreError> {
         let t = self
             .txn
             .open_table(redb_tables::ACKED)
             .map_err(|e| store_err("acked")(&e))?;
         Ok(t.get((role, id))
             .map_err(|e| store_err("acked")(&e))?
-            .and_then(|g| DateTime::from_timestamp_micros(g.value())))
+            .and_then(|g| Timestamp::from_micros(g.value())))
     }
 
-    fn record_ack(&mut self, role: &str, id: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
+    fn record_ack(&mut self, role: &str, id: &str, at: Timestamp) -> Result<(), StoreError> {
         {
             let mut t = self
                 .txn
@@ -2451,7 +2447,7 @@ impl MailTxn for RedbTxn<'_> {
         Ok(())
     }
 
-    fn sweep_acked(&mut self, before: DateTime<Utc>) -> Result<usize, StoreError> {
+    fn sweep_acked(&mut self, before: Timestamp) -> Result<usize, StoreError> {
         let doomed: Vec<(i64, String, String)> = {
             let t = self
                 .txn
@@ -2505,7 +2501,7 @@ impl MailTxn for RedbTxn<'_> {
         Ok(roles)
     }
 
-    fn all_acked(&self) -> Result<Vec<(String, String, DateTime<Utc>)>, StoreError> {
+    fn all_acked(&self) -> Result<Vec<(String, String, Timestamp)>, StoreError> {
         let t = self
             .txn
             .open_table(redb_tables::ACKED)
@@ -2514,7 +2510,7 @@ impl MailTxn for RedbTxn<'_> {
         for entry in t.iter().map_err(|e| store_err("acked")(&e))? {
             let (k, v) = entry.map_err(|e| store_err("acked")(&e))?;
             let (role, id) = k.value();
-            let at = DateTime::from_timestamp_micros(v.value())
+            let at = Timestamp::from_micros(v.value())
                 .ok_or_else(|| StoreError("acked time out of range".into()))?;
             out.push((role.to_string(), id.to_string(), at));
         }

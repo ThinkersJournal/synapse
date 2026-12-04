@@ -9,8 +9,8 @@ use crate::certificate::{
     self, Revocation, RevocationLookup, VerifiedChain, chain_from_pem, validate_chain,
 };
 use crate::error::{CryptoError, Result};
+use crate::time::Timestamp;
 use crate::types::{SecureMessage, SecurityLevel};
-use chrono::{DateTime, Timelike, Utc};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -100,10 +100,7 @@ pub fn canonical_input(message: &SecureMessage) -> Vec<u8> {
     put(&mut out, message.message_id.0.as_bytes());
     put(&mut out, message.from_global_id.as_bytes());
     put(&mut out, message.to_global_id.as_bytes());
-    put(
-        &mut out,
-        &message.timestamp.0.timestamp_micros().to_be_bytes(),
-    );
+    put(&mut out, &message.timestamp.0.micros().to_be_bytes());
     put(
         &mut out,
         security_level_name(&message.security_level).as_bytes(),
@@ -127,14 +124,12 @@ pub fn canonical_input(message: &SecureMessage) -> Vec<u8> {
 /// Python's `datetime` holds only microseconds (spec §4).
 pub fn truncate_timestamp_to_micros(message: &mut SecureMessage) {
     let ts = message.timestamp.0;
-    let nanos = ts.nanosecond();
-    message.timestamp.0 = ts
-        .with_nanosecond(nanos - nanos % 1_000)
-        .expect("a smaller nanosecond value is always valid");
+    message.timestamp.0 =
+        ts - crate::time::SignedDuration::from_nanos(i64::from(ts.subsec_nanos() % 1_000));
 }
 
 pub(crate) fn has_sub_micro_digits(message: &SecureMessage) -> bool {
-    !message.timestamp.0.nanosecond().is_multiple_of(1_000)
+    !message.timestamp.0.subsec_nanos().is_multiple_of(1_000)
 }
 
 /// What a receiver concluded about a message's sender. Computed locally; never read from the wire.
@@ -385,7 +380,7 @@ impl TrustStore {
     fn resolve_chain(
         &self,
         chain_text: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> std::result::Result<VerifiedChain, UnverifiableReason> {
         if chain_text.len() > self.max_chain_bytes {
             return Err(UnverifiableReason::ChainTooLarge);
@@ -429,14 +424,14 @@ impl TrustStore {
     /// same `now`) returned `Verified` for the same message. `None` for any reason `verify`'s
     /// chain route would reject it, including one with no chain at all.
     pub fn verified_chain(&self, message: &SecureMessage) -> Option<VerifiedChain> {
-        self.verified_chain_at(message, Utc::now())
+        self.verified_chain_at(message, Timestamp::now())
     }
 
     /// [`TrustStore::verified_chain`], at a caller-supplied clock instead of the wall clock.
     pub fn verified_chain_at(
         &self,
         message: &SecureMessage,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<VerifiedChain> {
         let chain_text = message.metadata.get(certificate::CHAIN_KEY)?;
         self.resolve_chain(chain_text, now).ok()
@@ -495,13 +490,13 @@ impl TrustStore {
     /// `from_global_id` still wins outright and behaves exactly as before; only when there is none
     /// does a certificate chain rooted in a pinned account key get a chance to verify the sender.
     pub fn verify(&self, message: &SecureMessage) -> SenderVerdict {
-        self.verify_at(message, Utc::now())
+        self.verify_at(message, Timestamp::now())
     }
 
     /// [`TrustStore::verify`], at a caller-supplied clock instead of the wall clock -- so an
     /// expiry boundary can be tested without racing the real clock, and so one delivered message
     /// gets one answer no matter how many times it is checked.
-    pub fn verify_at(&self, message: &SecureMessage, now: DateTime<Utc>) -> SenderVerdict {
+    pub fn verify_at(&self, message: &SecureMessage, now: Timestamp) -> SenderVerdict {
         // Checked before anything else: an unsupported version may not even mean what this build
         // assumes it means, so nothing downstream -- not the timestamp check, not the signature --
         // may be trusted to interpret the message correctly. Refused by name, never as a parse
@@ -661,13 +656,13 @@ impl crate::crypto::CryptoManager {
 mod tests {
     use super::*;
     use crate::crypto::CryptoManager;
+    use crate::time::Timestamp;
     use crate::types::SecurityLevel;
-    use chrono::DateTime;
     use ed25519_dalek::SigningKey;
 
     /// A time comfortably inside a freshly minted test certificate's validity window.
-    fn t_now() -> DateTime<Utc> {
-        Utc::now()
+    fn t_now() -> Timestamp {
+        Timestamp::now()
     }
 
     /// A one-link certificate: `account` vouches for `agent`'s signing (and an unused sealing) key
@@ -676,7 +671,7 @@ mod tests {
         account: &SigningKey,
         agent: &CryptoManager,
         subject_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> certificate::AgentCertificate {
         let unsigned = certificate::AgentCertificate {
             version: 1,
@@ -686,8 +681,8 @@ mod tests {
             subject_global_id: subject_id.to_string(),
             subject_signing_key: agent.public_key_bytes().expect("agent has a public key"),
             subject_sealing_key: [9u8; 32],
-            not_before: now - chrono::Duration::hours(1),
-            not_after: now + chrono::Duration::hours(1),
+            not_before: now - crate::time::SignedDuration::from_hours(1),
+            not_after: now + crate::time::SignedDuration::from_hours(1),
             permissions: vec![certificate::Permission::Send],
             may_delegate: 0,
             signature: [0u8; 64],
@@ -934,9 +929,7 @@ mod tests {
         agent.sign_secure_message(&mut message).unwrap();
         // Add sub-microsecond digits after signing: an unauthenticated field a relay could add.
         let ts = message.timestamp.0;
-        message.timestamp.0 = ts
-            .with_nanosecond(ts.timestamp_subsec_nanos() + 7)
-            .expect("still a valid instant");
+        message.timestamp.0 = ts + crate::time::SignedDuration::from_nanos(7);
         assert!(has_sub_micro_digits(&message));
 
         let mut store = TrustStore::new();
@@ -962,9 +955,7 @@ mod tests {
         );
         agent.sign_secure_message(&mut message).unwrap();
         let ts = message.timestamp.0;
-        message.timestamp.0 = ts
-            .with_nanosecond(ts.timestamp_subsec_nanos() + 7)
-            .expect("still a valid instant");
+        message.timestamp.0 = ts + crate::time::SignedDuration::from_nanos(7);
         let mut store = TrustStore::new();
         store.pin("alice@test", agent.public_key_bytes().unwrap());
         assert_eq!(
@@ -1052,8 +1043,8 @@ mod tests {
                 subject_global_id: "agent@alice.test".to_string(),
                 subject_signing_key: agent.verifying_key().to_bytes(),
                 subject_sealing_key: [9u8; 32],
-                not_before: now - chrono::Duration::hours(1),
-                not_after: now + chrono::Duration::hours(1),
+                not_before: now - crate::time::SignedDuration::from_hours(1),
+                not_after: now + crate::time::SignedDuration::from_hours(1),
                 permissions: vec![certificate::Permission::Send],
                 may_delegate: 1,
                 signature: [0u8; 64],
@@ -1070,8 +1061,8 @@ mod tests {
                 subject_global_id: "worker.agent@alice.test".to_string(),
                 subject_signing_key: worker.public_key_bytes().expect("worker has a public key"),
                 subject_sealing_key: [9u8; 32],
-                not_before: now - chrono::Duration::hours(1),
-                not_after: now + chrono::Duration::hours(1),
+                not_before: now - crate::time::SignedDuration::from_hours(1),
+                not_after: now + crate::time::SignedDuration::from_hours(1),
                 permissions: vec![certificate::Permission::Send],
                 may_delegate: 0,
                 signature: [0u8; 64],
@@ -1126,8 +1117,8 @@ mod tests {
                 subject_global_id: "agent@alice.test".to_string(),
                 subject_signing_key: agent.verifying_key().to_bytes(),
                 subject_sealing_key: [9u8; 32],
-                not_before: now - chrono::Duration::hours(1),
-                not_after: now + chrono::Duration::hours(1),
+                not_before: now - crate::time::SignedDuration::from_hours(1),
+                not_after: now + crate::time::SignedDuration::from_hours(1),
                 permissions: vec![certificate::Permission::Send],
                 may_delegate: 2,
                 signature: [0u8; 64],
@@ -1144,8 +1135,8 @@ mod tests {
                 subject_global_id: "worker.agent@alice.test".to_string(),
                 subject_signing_key: worker.verifying_key().to_bytes(),
                 subject_sealing_key: [9u8; 32],
-                not_before: now - chrono::Duration::hours(1),
-                not_after: now + chrono::Duration::hours(1),
+                not_before: now - crate::time::SignedDuration::from_hours(1),
+                not_after: now + crate::time::SignedDuration::from_hours(1),
                 permissions: vec![certificate::Permission::Send],
                 may_delegate: 1,
                 signature: [0u8; 64],
@@ -1163,8 +1154,8 @@ mod tests {
                     .public_key_bytes()
                     .expect("subworker has a public key"),
                 subject_sealing_key: [9u8; 32],
-                not_before: now - chrono::Duration::hours(1),
-                not_after: now + chrono::Duration::hours(1),
+                not_before: now - crate::time::SignedDuration::from_hours(1),
+                not_after: now + crate::time::SignedDuration::from_hours(1),
                 permissions: vec![certificate::Permission::Send],
                 may_delegate: 0,
                 signature: [0u8; 64],
@@ -1216,9 +1207,7 @@ mod tests {
         );
         agent.sign_secure_message(&mut message).unwrap();
         let ts = message.timestamp.0;
-        message.timestamp.0 = ts
-            .with_nanosecond(ts.timestamp_subsec_nanos() + 7)
-            .expect("still a valid instant");
+        message.timestamp.0 = ts + crate::time::SignedDuration::from_nanos(7);
         let store = TrustStore::new(); // unpinned, no chain
         assert_eq!(
             store.verify(&message),
@@ -1315,11 +1304,11 @@ mod tests {
         let mut store = TrustStore::new();
         store.pin_account_key("alice", account.verifying_key().to_bytes());
 
-        let still_valid = now + chrono::Duration::minutes(30);
+        let still_valid = now + crate::time::SignedDuration::from_mins(30);
         assert!(store.verify_at(&message, still_valid).is_verified());
         assert!(store.verified_chain_at(&message, still_valid).is_some());
 
-        let after_expiry = now + chrono::Duration::hours(2);
+        let after_expiry = now + crate::time::SignedDuration::from_hours(2);
         assert_eq!(
             store.verify_at(&message, after_expiry),
             SenderVerdict::Unverifiable {
@@ -1469,15 +1458,12 @@ mod tests {
     #[test]
     fn truncation_leaves_whole_microseconds() {
         let mut m = SecureMessage::new("b", "a", vec![], SecurityLevel::Public);
-        m.timestamp = crate::wire::DateTimeWrapper::new(
-            chrono::DateTime::parse_from_rfc3339("2026-09-17T04:00:00.123456789Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        );
+        m.timestamp =
+            crate::wire::DateTimeWrapper::new("2026-09-17T04:00:00.123456789Z".parse().unwrap());
         assert!(has_sub_micro_digits(&m));
         truncate_timestamp_to_micros(&mut m);
         assert!(!has_sub_micro_digits(&m));
-        assert_eq!(m.timestamp.0.timestamp_subsec_nanos(), 123_456_000);
+        assert_eq!(m.timestamp.0.subsec_nanos(), 123_456_000);
     }
 
     /// The relay test in `tests/protocol_version.rs` shows `verify_at`'s version-first gate

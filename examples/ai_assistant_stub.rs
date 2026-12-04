@@ -85,7 +85,7 @@ fn generate_response(query: &str) -> String {
         {
             format!(
                 "The current time is approximately {}",
-                chrono::Utc::now().to_rfc3339()
+                synapse::time::Timestamp::now().to_rfc3339()
             )
         }
     } else if query_lower.contains("weather") {

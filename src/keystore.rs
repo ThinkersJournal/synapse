@@ -20,7 +20,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::{DecodePrivateKey, EncodePrivateKey, spki::der::pem::LineEnding};
 
@@ -31,9 +31,9 @@ use crate::sealing::SealingKeyPair;
 pub mod trust_book;
 
 /// How long a role certificate is valid (PM-approved, spec §4 Q3).
-pub const CERT_VALIDITY: Duration = Duration::hours(24);
+pub const CERT_VALIDITY: SignedDuration = SignedDuration::from_hours(24);
 /// A certificate with less than this left is reissued on load.
-pub const RENEW_BELOW: Duration = Duration::hours(12);
+pub const RENEW_BELOW: SignedDuration = SignedDuration::from_hours(12);
 
 /// What [`Keystore::provision_role`] did, or in a dry run would do, for one role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,8 +333,8 @@ pub struct RoleIdentity {
     pub crypto: CryptoManager,
     pub signing_key_id: String,
     pub sealing_key_id: String,
-    pub not_before: DateTime<Utc>,
-    pub not_after: DateTime<Utc>,
+    pub not_before: Timestamp,
+    pub not_after: Timestamp,
     pub permissions: Vec<Permission>,
     /// Leaf first; one link, signed by the account key.
     pub chain: Vec<AgentCertificate>,
@@ -429,7 +429,7 @@ impl Keystore {
 
     /// Load `role`, creating its keys on first use, and (re)issuing its certificate when there is
     /// none, it does not match the keys, or less than [`RENEW_BELOW`] of it remains at `now`.
-    pub fn role(&self, role: &str, now: DateTime<Utc>) -> Result<RoleIdentity> {
+    pub fn role(&self, role: &str, now: Timestamp) -> Result<RoleIdentity> {
         if !valid_name(role) {
             return Err(KeystoreError::InvalidName);
         }
@@ -688,13 +688,15 @@ impl Keystore {
         &self,
         role: &str,
         keys: RolePublicKeys,
-        now: DateTime<Utc>,
-        valid_for: Duration,
+        now: Timestamp,
+        valid_for: SignedDuration,
     ) -> Result<String> {
         if !valid_name(role) {
             return Err(KeystoreError::InvalidName);
         }
-        if valid_for < Duration::days(1) || valid_for > Duration::days(30) {
+        if valid_for < SignedDuration::from_hours(24)
+            || valid_for > SignedDuration::from_hours(24 * 30)
+        {
             return Err(KeystoreError::InvalidValidity);
         }
         let grants = read_grants(&self.home, role)?;
@@ -731,13 +733,15 @@ impl Keystore {
         label: &str,
         keys: RolePublicKeys,
         permissions: &[Permission],
-        now: DateTime<Utc>,
-        valid_for: Duration,
+        now: Timestamp,
+        valid_for: SignedDuration,
     ) -> Result<String> {
         if !valid_name(role) || !valid_name(label) {
             return Err(KeystoreError::InvalidName);
         }
-        if valid_for < Duration::seconds(1) || valid_for > Duration::days(30) {
+        if valid_for < SignedDuration::from_secs(1)
+            || valid_for > SignedDuration::from_hours(24 * 30)
+        {
             return Err(KeystoreError::InvalidValidity);
         }
         let parent = self.role(role, now)?;
@@ -793,9 +797,9 @@ impl Keystore {
         &self,
         role_home: &Path,
         role: &str,
-        now: DateTime<Utc>,
-        valid_for: Duration,
-        renew_below: Duration,
+        now: Timestamp,
+        valid_for: SignedDuration,
+        renew_below: SignedDuration,
         apply: bool,
     ) -> Result<Provision> {
         if !valid_name(role) {
@@ -935,7 +939,7 @@ impl RoleOnlyKeystore {
     /// Load `role` with the certificate the account holder issued. Never creates or renews anything:
     /// a missing certificate is [`KeystoreError::NoRoleCertificate`], an expired one
     /// [`KeystoreError::CertificateExpired`].
-    pub fn role(&self, role: &str, now: DateTime<Utc>) -> Result<RoleIdentity> {
+    pub fn role(&self, role: &str, now: Timestamp) -> Result<RoleIdentity> {
         let identity = identity_from_files(&self.home, role, None, now)?;
         // This home's account: the one-link certificate is exactly `<role>@<account>`, a delegated
         // sub-agent's chain (A3) ends in a root certificate of this account.
@@ -981,7 +985,7 @@ fn identity_from_files(
     home: &Path,
     role: &str,
     expected: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<RoleIdentity> {
     let (mut crypto, keys) = role_keys_in(home, role)?;
     let cert_path = home.join(ROLES_DIR).join(role).join(CERT);
@@ -1022,7 +1026,7 @@ fn identity_from_files(
 /// certificate: none, expired, within [`RENEW_BELOW`] of expiry, or not carrying the grants the
 /// account holder set. Otherwise the key file is not opened at all. (The public view does not check
 /// the certificate's signature, which needs the account key; the daemon does, at claim.)
-pub fn load_role(home: &Path, role: &str, now: DateTime<Utc>) -> Result<RoleIdentity> {
+pub fn load_role(home: &Path, role: &str, now: Timestamp) -> Result<RoleIdentity> {
     if account_key_exists(home)? {
         let wanted = with_grants(&read_grants(home, role)?);
         let usable = identity_from_files(home, role, None, now)
@@ -1038,7 +1042,7 @@ pub fn load_role(home: &Path, role: &str, now: DateTime<Utc>) -> Result<RoleIden
 
 /// Make or renew `role`'s keys and certificate with the account key, and return nothing: the one
 /// place a read-only caller crosses into the account key.
-fn make_or_renew_role(home: &Path, role: &str, now: DateTime<Utc>) -> Result<()> {
+fn make_or_renew_role(home: &Path, role: &str, now: Timestamp) -> Result<()> {
     match Keystore::open(home).and_then(|keystore| keystore.role(role, now)) {
         Ok(_identity) => Ok(()),
         Err(error) => Err(error.detached()),
