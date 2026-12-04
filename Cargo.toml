@@ -412,6 +412,7 @@ wasm = [
     "dep:console_error_panic_hook",
     "dep:wasm-logger",
     "dep:getrandom",
+    "jiff/js",
 ]
 
 # No cdylib: on Windows it and the `synapse` CLI binary both emit synapse.pdb (cargo#6313).

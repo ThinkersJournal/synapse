@@ -6,7 +6,9 @@ contains it (RUSTSEC-2026-0543). `auto-discovery` is raised to 0.3.6, which uses
 **What a user must do.** Every public `chrono::DateTime<Utc>` is now `synapse::time::Timestamp`, and every
 public `chrono::Duration` is `synapse::time::SignedDuration` (jiff's). `Utc::now()` becomes `Timestamp::now()`;
 `timestamp()`, `timestamp_millis()` and `timestamp_micros()` become `secs()`, `millis()` and `micros()`;
-`to_rfc3339()` is unchanged. A `Timestamp` covers years -9999 to 9999. Role and redelivery settings longer
+`to_rfc3339()` is unchanged. A `Timestamp` covers years -9999 to 9999, ending at `9999-12-30T22:00:00Z`;
+later instants of year 9999 are read as that latest one, and adding or subtracting a duration saturates at
+either end. `RateLimits.cooldown_period` keeps chrono's `[seconds, nanoseconds]` form. Role and redelivery settings longer
 than 1000 years are cut to 1000 years.
 
 **Text is unchanged.** Serialized, displayed and signed instants print as `chrono` printed them (a fraction of

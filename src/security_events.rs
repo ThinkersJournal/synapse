@@ -201,7 +201,7 @@ impl FailureLimiter {
             return SignedDuration::ZERO;
         }
         let doublings = (count - self.config.free_failures - 1).min(30);
-        let scaled = self.config.base_delay * (1i32 << doublings);
+        let scaled = self.config.base_delay.saturating_mul(1i32 << doublings);
         scaled.min(self.config.max_delay)
     }
 

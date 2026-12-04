@@ -1213,7 +1213,7 @@ fn run(cli: Cli) -> Result<(), MailError> {
                 &role,
                 keys,
                 synapse::time::Timestamp::now(),
-                synapse::time::SignedDuration::from_hours(24 * days),
+                days_long(days),
             )?;
             std::io::stdout().write_all(pem.as_bytes())?;
         }
@@ -1236,7 +1236,7 @@ fn run(cli: Cli) -> Result<(), MailError> {
                 keys,
                 &permissions,
                 synapse::time::Timestamp::now(),
-                synapse::time::SignedDuration::from_hours(24 * days),
+                days_long(days),
             )?;
             std::io::stdout().write_all(pem.as_bytes())?;
         }
@@ -1257,8 +1257,8 @@ fn run(cli: Cli) -> Result<(), MailError> {
                     &lane_home_root.join(role),
                     role,
                     now,
-                    synapse::time::SignedDuration::from_hours(24 * days),
-                    synapse::time::SignedDuration::from_hours(24 * renew_below_days),
+                    days_long(days),
+                    days_long(renew_below_days),
                     apply,
                 );
                 match status {
@@ -1870,5 +1870,19 @@ mod tests {
             list_path(None, Some("r"), true),
             "/v1/list?repo=r&include_retired=true"
         );
+    }
+}
+
+/// `days` as a duration, saturating: an absurd count stays absurd (and is refused), never wraps.
+fn days_long(days: i64) -> synapse::time::SignedDuration {
+    synapse::time::SignedDuration::from_secs(days.saturating_mul(86_400))
+}
+
+#[cfg(test)]
+mod days_long_tests {
+    #[test]
+    fn a_huge_day_count_does_not_wrap() {
+        assert!(super::days_long(768_614_336_404_564_651).as_secs() > 86_400 * 30);
+        assert_eq!(super::days_long(30).as_secs(), 86_400 * 30);
     }
 }

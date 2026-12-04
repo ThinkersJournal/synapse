@@ -194,7 +194,7 @@ pub enum ContactMethod {
 pub struct RateLimits {
     pub max_contacts_per_hour: Option<u32>,
     pub max_contacts_per_day: Option<u32>,
-    // Removed unexpected cfg for chrono
+    #[serde(default, with = "seconds_and_nanos")]
     pub cooldown_period: Option<crate::time::SignedDuration>,
 }
 
@@ -445,5 +445,72 @@ impl Default for ContactFiltering {
             blocked_participants: Vec::new(),
             emergency_keywords: vec!["urgent".to_string(), "emergency".to_string()],
         }
+    }
+}
+
+/// `[seconds, nanoseconds]`, the form `chrono::Duration` serialized to, which stored profiles and
+/// older peers use. Nanoseconds are `0..1_000_000_000`; the seconds carry the sign.
+mod seconds_and_nanos {
+    use crate::time::SignedDuration;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<SignedDuration>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .map(|d| {
+                let nanos = d.as_nanos();
+                (
+                    nanos.div_euclid(1_000_000_000) as i64,
+                    nanos.rem_euclid(1_000_000_000) as i32,
+                )
+            })
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<SignedDuration>, D::Error> {
+        Option::<(i64, i32)>::deserialize(deserializer)?
+            .map(|(secs, nanos)| {
+                (0..1_000_000_000)
+                    .contains(&nanos)
+                    .then(|| SignedDuration::from_nanos(i64::from(nanos)))
+                    .and_then(|n| SignedDuration::from_secs(secs).checked_add(n))
+                    .ok_or_else(|| D::Error::custom("duration out of range"))
+            })
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+mod cooldown_wire_tests {
+    use super::RateLimits;
+    use crate::time::SignedDuration;
+
+    #[test]
+    fn cooldown_keeps_the_chrono_wire_form() {
+        for (nanos, wire) in [
+            (60_000_000_000, "[60,0]"),
+            (-1_500_000_000, "[-2,500000000]"),
+        ] {
+            let limits = RateLimits {
+                max_contacts_per_hour: None,
+                max_contacts_per_day: None,
+                cooldown_period: Some(SignedDuration::from_nanos(nanos)),
+            };
+            let text = serde_json::to_string(&limits).unwrap();
+            assert!(
+                text.contains(&format!("\"cooldown_period\":{wire}")),
+                "{text}"
+            );
+            let back: RateLimits = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.cooldown_period, limits.cooldown_period);
+        }
+        let absent: RateLimits =
+            serde_json::from_str("{\"max_contacts_per_hour\":null,\"max_contacts_per_day\":null}")
+                .unwrap();
+        assert_eq!(absent.cooldown_period, None);
     }
 }
