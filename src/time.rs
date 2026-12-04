@@ -1,0 +1,272 @@
+//! The instant type of the public API: a [`jiff::Timestamp`] whose text is fixed here.
+//!
+//! The text of an instant is part of the wire format, of stored records and of signed bytes, and it
+//! was set by what `chrono` printed: a fraction of 0, 3, 6 or 9 digits, never trimmed further.
+//! `jiff` trims trailing zeros (`.120` becomes `.12`), so its own printer is not used for output.
+
+use std::fmt;
+use std::ops::{Add, AddAssign, Sub, SubAssign};
+use std::str::FromStr;
+
+pub use jiff::SignedDuration;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// A UTC instant, to the nanosecond.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timestamp(jiff::Timestamp);
+
+/// How many fraction digits to print.
+#[derive(Clone, Copy)]
+enum Fraction {
+    /// As few of 0, 3, 6 or 9 digits as hold the value.
+    Auto,
+    Digits(usize),
+}
+
+impl Timestamp {
+    /// 1970-01-01T00:00:00Z.
+    pub const UNIX_EPOCH: Timestamp = Timestamp(jiff::Timestamp::UNIX_EPOCH);
+
+    pub fn now() -> Self {
+        Self(jiff::Timestamp::now())
+    }
+
+    /// `None` when out of range.
+    pub fn from_secs(secs: i64) -> Option<Self> {
+        jiff::Timestamp::from_second(secs).ok().map(Self)
+    }
+
+    /// `None` when out of range.
+    pub fn from_millis(millis: i64) -> Option<Self> {
+        jiff::Timestamp::from_millisecond(millis).ok().map(Self)
+    }
+
+    /// `None` when out of range.
+    pub fn from_micros(micros: i64) -> Option<Self> {
+        jiff::Timestamp::from_microsecond(micros).ok().map(Self)
+    }
+
+    /// Whole seconds since the epoch, rounded down.
+    pub fn secs(self) -> i64 {
+        self.nanos().div_euclid(1_000_000_000) as i64
+    }
+
+    /// Whole milliseconds since the epoch, rounded down.
+    pub fn millis(self) -> i64 {
+        self.nanos().div_euclid(1_000_000) as i64
+    }
+
+    /// Whole microseconds since the epoch, rounded down.
+    pub fn micros(self) -> i64 {
+        self.nanos().div_euclid(1_000) as i64
+    }
+
+    /// The part of the instant below a whole second, `0..1_000_000_000`.
+    pub fn subsec_nanos(self) -> u32 {
+        self.nanos().rem_euclid(1_000_000_000) as u32
+    }
+
+    fn nanos(self) -> i128 {
+        self.0.as_nanosecond()
+    }
+
+    pub fn as_jiff(self) -> jiff::Timestamp {
+        self.0
+    }
+
+    /// `2026-01-02T03:04:05.120+00:00`.
+    pub fn to_rfc3339(self) -> String {
+        self.render('T', Fraction::Auto, "+00:00")
+    }
+
+    /// `2026-01-02T03:04:05Z`; the fraction is dropped.
+    pub fn to_rfc3339_secs(self) -> String {
+        self.render('T', Fraction::Digits(0), "Z")
+    }
+
+    /// `2026-01-02T03:04:05.120Z`.
+    pub fn to_rfc3339_millis(self) -> String {
+        self.render('T', Fraction::Digits(3), "Z")
+    }
+
+    /// `2026-01-02T03:04:05.120000Z`.
+    pub fn to_rfc3339_micros(self) -> String {
+        self.render('T', Fraction::Digits(6), "Z")
+    }
+
+    fn render(self, separator: char, fraction: Fraction, zone: &str) -> String {
+        let at = jiff::tz::Offset::UTC.to_datetime(self.0);
+        let year = at.year();
+        let year = if (0..=9999).contains(&year) {
+            format!("{year:04}")
+        } else {
+            format!("{year:+05}")
+        };
+        let nanos = self.subsec_nanos();
+        let digits = match fraction {
+            Fraction::Digits(n) => n,
+            Fraction::Auto if nanos == 0 => 0,
+            Fraction::Auto if nanos % 1_000_000 == 0 => 3,
+            Fraction::Auto if nanos % 1_000 == 0 => 6,
+            Fraction::Auto => 9,
+        };
+        let mut fraction = String::new();
+        if digits > 0 {
+            fraction = format!(".{nanos:09}");
+            fraction.truncate(digits + 1);
+        }
+        format!(
+            "{year}-{:02}-{:02}{separator}{:02}:{:02}:{:02}{fraction}{zone}",
+            at.month(),
+            at.day(),
+            at.hour(),
+            at.minute(),
+            at.second(),
+        )
+    }
+}
+
+/// `2026-01-02 03:04:05.120 UTC`.
+impl fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(&self.render(' ', Fraction::Auto, " UTC"))
+    }
+}
+
+/// `2026-01-02T03:04:05.120Z`.
+impl fmt::Debug for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.render('T', Fraction::Auto, "Z"))
+    }
+}
+
+/// Any RFC 3339 instant with an offset.
+impl FromStr for Timestamp {
+    type Err = jiff::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<jiff::Timestamp>().map(Self)
+    }
+}
+
+impl Serialize for Timestamp {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.render('T', Fraction::Auto, "Z"))
+    }
+}
+
+impl<'de> Deserialize<'de> for Timestamp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = std::borrow::Cow::<str>::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl From<jiff::Timestamp> for Timestamp {
+    fn from(at: jiff::Timestamp) -> Self {
+        Self(at)
+    }
+}
+
+impl From<std::time::SystemTime> for Timestamp {
+    /// Saturates at the ends of the range.
+    fn from(at: std::time::SystemTime) -> Self {
+        Self(jiff::Timestamp::try_from(at).unwrap_or(
+            if at < std::time::SystemTime::UNIX_EPOCH {
+                jiff::Timestamp::MIN
+            } else {
+                jiff::Timestamp::MAX
+            },
+        ))
+    }
+}
+
+/// Panics when the result is out of range.
+impl Add<SignedDuration> for Timestamp {
+    type Output = Timestamp;
+
+    fn add(self, by: SignedDuration) -> Timestamp {
+        Timestamp(self.0 + by)
+    }
+}
+
+/// Panics when the result is out of range.
+impl Sub<SignedDuration> for Timestamp {
+    type Output = Timestamp;
+
+    fn sub(self, by: SignedDuration) -> Timestamp {
+        Timestamp(self.0 - by)
+    }
+}
+
+impl Sub for Timestamp {
+    type Output = SignedDuration;
+
+    fn sub(self, earlier: Timestamp) -> SignedDuration {
+        self.0.duration_since(earlier.0)
+    }
+}
+
+impl AddAssign<SignedDuration> for Timestamp {
+    fn add_assign(&mut self, by: SignedDuration) {
+        *self = *self + by;
+    }
+}
+
+impl SubAssign<SignedDuration> for Timestamp {
+    fn sub_assign(&mut self, by: SignedDuration) {
+        *self = *self - by;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(seconds, nanoseconds, serde text)`, as `chrono` 0.4.45 printed them.
+    const PINNED: [(i64, u32, &str); 7] = [
+        (0, 0, "1970-01-01T00:00:00Z"),
+        (1_800_000_000, 0, "2027-01-15T08:00:00Z"),
+        (1_800_000_000, 120_000_000, "2027-01-15T08:00:00.120Z"),
+        (1_800_000_000, 100_000, "2027-01-15T08:00:00.000100Z"),
+        (1_800_000_000, 123_456_000, "2027-01-15T08:00:00.123456Z"),
+        (1_800_000_000, 123_456_700, "2027-01-15T08:00:00.123456700Z"),
+        (-1, 500_000_000, "1969-12-31T23:59:59.500Z"),
+    ];
+
+    fn at(secs: i64, nanos: u32) -> Timestamp {
+        Timestamp::from_secs(secs).unwrap() + SignedDuration::from_nanos(i64::from(nanos))
+    }
+
+    #[test]
+    fn the_text_is_the_pinned_text() {
+        for (secs, nanos, text) in PINNED {
+            let t = at(secs, nanos);
+            assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{text}\""));
+            assert_eq!(t.to_rfc3339(), text.replace('Z', "+00:00"));
+            assert_eq!(t.to_string(), text.replace('T', " ").replace('Z', " UTC"));
+            assert_eq!(format!("{t:?}"), text);
+            assert_eq!(serde_json::from_str::<Timestamp>(&format!("\"{text}\"")).unwrap(), t);
+            assert_eq!(text.replace('Z', "+00:00").parse::<Timestamp>().unwrap(), t);
+            assert_eq!((t.secs(), t.subsec_nanos()), (secs, nanos));
+        }
+    }
+
+    /// Gone with the `chrono` dependency; [`PINNED`] stays.
+    #[test]
+    fn every_form_matches_chrono() {
+        use chrono::SecondsFormat::{Micros, Millis, Secs};
+        for (secs, nanos, _) in PINNED {
+            let (t, c) = (at(secs, nanos), chrono::DateTime::from_timestamp(secs, nanos).unwrap());
+            assert_eq!(serde_json::to_string(&t).unwrap(), serde_json::to_string(&c).unwrap());
+            assert_eq!(t.to_string(), c.to_string());
+            assert_eq!(format!("{t:?}"), format!("{c:?}"));
+            assert_eq!(t.to_rfc3339(), c.to_rfc3339());
+            assert_eq!(t.to_rfc3339_secs(), c.to_rfc3339_opts(Secs, true));
+            assert_eq!(t.to_rfc3339_millis(), c.to_rfc3339_opts(Millis, true));
+            assert_eq!(t.to_rfc3339_micros(), c.to_rfc3339_opts(Micros, true));
+            assert_eq!(t.millis(), c.timestamp_millis());
+            assert_eq!(t.micros(), c.timestamp_micros());
+        }
+    }
+}
