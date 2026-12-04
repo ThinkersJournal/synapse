@@ -1311,8 +1311,53 @@ fn write_new(path: &Path, bytes: &[u8], item: &'static str) -> Result<bool> {
 /// Publish `bytes` at `path`, replacing whatever is there, atomically.
 fn replace(path: &Path, bytes: &[u8], item: &'static str) -> Result<()> {
     let temp = write_temp(path, bytes, item)?;
-    fs::rename(&temp, path).map_err(|e| {
+    rename_over(&temp, path).map_err(|e| {
         let _ = fs::remove_file(&temp);
         KeystoreError::Io(item, e.kind())
     })
+}
+
+/// `fs::rename` onto `to`. Windows refuses with `PermissionDenied` while another loader has `to`
+/// open, so that error alone is retried there, for a little over half a second in all.
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    let mut wait = std::time::Duration::from_millis(1);
+    loop {
+        match fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == io::ErrorKind::PermissionDenied
+                    && wait <= std::time::Duration::from_millis(256) =>
+            {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod replace_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn replace_waits_for_a_reader_to_close_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("target");
+        fs::write(&path, b"old").unwrap();
+        // Share read and write but not delete, so the rename is refused while this is open.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&path)
+            .unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
+        replace(&path, b"new", "test item").unwrap();
+        reader.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
 }
