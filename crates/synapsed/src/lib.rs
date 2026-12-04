@@ -955,7 +955,11 @@ impl Daemon {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .set_redelivery_gaps(
                 gaps.into_iter()
-                    .map(|gap| gap.min(synapse::time::SignedDuration::from_hours(24 * i64::from(MAX_DAYS))))
+                    .map(|gap| {
+                        gap.min(synapse::time::SignedDuration::from_hours(
+                            24 * i64::from(MAX_DAYS),
+                        ))
+                    })
                     .collect(),
             );
         self

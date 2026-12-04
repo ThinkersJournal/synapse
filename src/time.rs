@@ -259,28 +259,4 @@ mod tests {
             assert_eq!((t.secs(), t.subsec_nanos()), (secs, nanos));
         }
     }
-
-    /// Gone with the `chrono` dependency; [`PINNED`] stays.
-    #[test]
-    fn every_form_matches_chrono() {
-        use chrono::SecondsFormat::{Micros, Millis, Secs};
-        for (secs, nanos, _) in PINNED {
-            let (t, c) = (
-                at(secs, nanos),
-                chrono::DateTime::from_timestamp(secs, nanos).unwrap(),
-            );
-            assert_eq!(
-                serde_json::to_string(&t).unwrap(),
-                serde_json::to_string(&c).unwrap()
-            );
-            assert_eq!(t.to_string(), c.to_string());
-            assert_eq!(format!("{t:?}"), format!("{c:?}"));
-            assert_eq!(t.to_rfc3339(), c.to_rfc3339());
-            assert_eq!(t.to_rfc3339_secs(), c.to_rfc3339_opts(Secs, true));
-            assert_eq!(t.to_rfc3339_millis(), c.to_rfc3339_opts(Millis, true));
-            assert_eq!(t.to_rfc3339_micros(), c.to_rfc3339_opts(Micros, true));
-            assert_eq!(t.millis(), c.timestamp_millis());
-            assert_eq!(t.micros(), c.timestamp_micros());
-        }
-    }
 }

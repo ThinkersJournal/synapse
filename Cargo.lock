@@ -263,14 +263,14 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auto-discovery"
-version = "0.3.3"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1008e302693b573677535ed244a3d8e8f3cadf825f0a6f6096fc74172e9f7064"
+checksum = "5728df1bff7dcaf6492f5b3b304421853e5a26d147dd01c91c47340336e5e4f0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
- "chrono",
  "governor",
+ "jiff 1.1.0",
  "mdns-sd",
  "serde",
  "tokio",
@@ -520,10 +520,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -4014,7 +4012,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bcrypt",
- "chrono",
  "clap",
  "console_error_panic_hook",
  "dashmap",
@@ -4108,7 +4105,6 @@ dependencies = [
 name = "synapse-mailbox-persistant"
 version = "6.0.0-rc.279"
 dependencies = [
- "chrono",
  "persistant",
  "persistant-kv",
  "persistant-sqlx",
@@ -4125,7 +4121,6 @@ name = "synapse-mcp-server"
 version = "6.0.0-rc.279"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "reqwest",
  "rmcp",
  "schemars 1.2.3",
@@ -4144,7 +4139,6 @@ dependencies = [
 name = "synapse-security"
 version = "6.0.0-rc.279"
 dependencies = [
- "chrono",
  "serde_json",
  "synapse",
  "tempfile",
@@ -4154,7 +4148,6 @@ dependencies = [
 name = "synapsectl"
 version = "6.0.0-rc.279"
 dependencies = [
- "chrono",
  "clap",
  "reqwest",
  "serde_json",
@@ -4172,7 +4165,6 @@ version = "6.0.0-rc.279"
 dependencies = [
  "axum",
  "base64 0.23.1",
- "chrono",
  "configurant",
  "ed25519-dalek",
  "reqwest",
@@ -4193,7 +4185,6 @@ name = "synapsed-client"
 version = "6.0.0-rc.279"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "libc",
  "reqwest",
  "ring",

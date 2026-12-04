@@ -18,7 +18,6 @@ synapse = { path = "../..", version = "6.0.0-rc.279" }
 synapse-security = { path = "../synapse-security", version = "6.0.0-rc.279" }
 synapsed-client = { path = "../synapsed-client", version = "6.0.0-rc.279" }
 clap = { version = "4.5.41", features = ["derive", "env"] }
-chrono = "0.4"
 # The checker (`synapse state check`) talks HTTPS to crates.io and GitHub. The TLS stack (rustls with
 # aws-lc-rs, the tracked exception of board 104) is already in this crate's tree through `synapse`;
 # this names it rather than relying on feature unification, and adds no crate to Cargo.lock.
