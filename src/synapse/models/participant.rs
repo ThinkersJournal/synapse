@@ -34,9 +34,9 @@ pub struct ParticipantProfile {
     // Technical details
     pub public_key: Option<Vec<u8>>,
     pub supported_protocols: Vec<String>,
-    pub last_seen: chrono::DateTime<chrono::Utc>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub last_seen: crate::time::Timestamp,
+    pub created_at: crate::time::Timestamp,
+    pub updated_at: crate::time::Timestamp,
     /// Extensible attributes (e.g., password hashes)
     #[serde(skip)]
     pub metadata: DashMap<String, String>,
@@ -58,9 +58,9 @@ impl Default for ParticipantProfile {
             organizational_context: None,
             public_key: None,
             supported_protocols: vec![],
-            last_seen: chrono::Utc::now(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            last_seen: crate::time::Timestamp::now(),
+            created_at: crate::time::Timestamp::now(),
+            updated_at: crate::time::Timestamp::now(),
             metadata: DashMap::new(),
         }
     }
@@ -143,7 +143,7 @@ pub struct AvailabilityStatus {
     pub status_message: Option<String>,
     pub available_hours: Option<BusinessHours>,
     pub time_zone: String,
-    pub last_updated: chrono::DateTime<chrono::Utc>,
+    pub last_updated: crate::time::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,8 +194,8 @@ pub enum ContactMethod {
 pub struct RateLimits {
     pub max_contacts_per_hour: Option<u32>,
     pub max_contacts_per_day: Option<u32>,
-    // Removed unexpected cfg for chrono
-    pub cooldown_period: Option<chrono::Duration>,
+    #[serde(default, with = "seconds_and_nanos")]
+    pub cooldown_period: Option<crate::time::SignedDuration>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,7 +213,7 @@ pub struct Relationship {
     pub with_participant: String,
     pub relationship_type: RelationshipType,
     pub priority_level: PriorityLevel,
-    pub established_at: chrono::DateTime<chrono::Utc>,
+    pub established_at: crate::time::Timestamp,
     pub mutual: bool,
 }
 
@@ -334,9 +334,9 @@ impl ParticipantProfile {
             organizational_context: None,
             public_key: None,
             supported_protocols: vec!["synapse-v1".to_string()],
-            last_seen: chrono::Utc::now(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            last_seen: crate::time::Timestamp::now(),
+            created_at: crate::time::Timestamp::now(),
+            updated_at: crate::time::Timestamp::now(),
             metadata: DashMap::new(),
         }
     }
@@ -409,7 +409,7 @@ impl Default for AvailabilityStatus {
             status_message: None,
             available_hours: None,
             time_zone: "UTC".to_string(),
-            last_updated: chrono::Utc::now(),
+            last_updated: crate::time::Timestamp::now(),
         }
     }
 }
@@ -445,5 +445,72 @@ impl Default for ContactFiltering {
             blocked_participants: Vec::new(),
             emergency_keywords: vec!["urgent".to_string(), "emergency".to_string()],
         }
+    }
+}
+
+/// `[seconds, nanoseconds]`, the form `chrono::Duration` serialized to, which stored profiles and
+/// older peers use. Nanoseconds are `0..1_000_000_000`; the seconds carry the sign.
+mod seconds_and_nanos {
+    use crate::time::SignedDuration;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<SignedDuration>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .map(|d| {
+                let nanos = d.as_nanos();
+                (
+                    nanos.div_euclid(1_000_000_000) as i64,
+                    nanos.rem_euclid(1_000_000_000) as i32,
+                )
+            })
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<SignedDuration>, D::Error> {
+        Option::<(i64, i32)>::deserialize(deserializer)?
+            .map(|(secs, nanos)| {
+                (0..1_000_000_000)
+                    .contains(&nanos)
+                    .then(|| SignedDuration::from_nanos(i64::from(nanos)))
+                    .and_then(|n| SignedDuration::from_secs(secs).checked_add(n))
+                    .ok_or_else(|| D::Error::custom("duration out of range"))
+            })
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+mod cooldown_wire_tests {
+    use super::RateLimits;
+    use crate::time::SignedDuration;
+
+    #[test]
+    fn cooldown_keeps_the_chrono_wire_form() {
+        for (nanos, wire) in [
+            (60_000_000_000, "[60,0]"),
+            (-1_500_000_000, "[-2,500000000]"),
+        ] {
+            let limits = RateLimits {
+                max_contacts_per_hour: None,
+                max_contacts_per_day: None,
+                cooldown_period: Some(SignedDuration::from_nanos(nanos)),
+            };
+            let text = serde_json::to_string(&limits).unwrap();
+            assert!(
+                text.contains(&format!("\"cooldown_period\":{wire}")),
+                "{text}"
+            );
+            let back: RateLimits = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.cooldown_period, limits.cooldown_period);
+        }
+        let absent: RateLimits =
+            serde_json::from_str("{\"max_contacts_per_hour\":null,\"max_contacts_per_day\":null}")
+                .unwrap();
+        assert_eq!(absent.cooldown_period, None);
     }
 }

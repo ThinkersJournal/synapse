@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 
 use super::{MailError, MailStore, StoreError, Stored};
 use crate::roles::RolesState;
@@ -24,7 +24,7 @@ pub struct Dump {
     /// Each role with queued mail (dead sets as `dead:<role>`), in ascending `seq`.
     pub queues: BTreeMap<String, Vec<Stored>>,
     /// Acked history: `(role, message id)` to when.
-    pub acked: BTreeMap<(String, String), DateTime<Utc>>,
+    pub acked: BTreeMap<(String, String), Timestamp>,
     pub roles: RolesState,
     pub rooms: RoomsState,
     /// The last sequence number handed out.
@@ -206,7 +206,7 @@ pub struct ImportPlan {
     /// Target messages to remove: `(queue, message id)`.
     pub drop: Vec<(String, String)>,
     /// Acked-history entries to record.
-    pub acks: Vec<(String, String, DateTime<Utc>)>,
+    pub acks: Vec<(String, String, Timestamp)>,
     /// The role table after the import.
     pub roles: RolesState,
     /// The rooms after the import.
@@ -259,7 +259,7 @@ pub fn plan_import(target: &Dump, source: &Dump) -> ImportPlan {
     }
 
     // 3. acked history (the union, as writes)
-    let acks: Vec<(String, String, DateTime<Utc>)> = source
+    let acks: Vec<(String, String, Timestamp)> = source
         .acked
         .iter()
         .filter(|(key, _)| !target.acked.contains_key(*key))
@@ -408,8 +408,8 @@ mod import_tests {
     use crate::mailbox::{Envelope, Lease, MemoryStore};
     use crate::roles::RoleRecord;
 
-    fn at(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(secs, 0).expect("a time")
+    fn at(secs: i64) -> Timestamp {
+        Timestamp::from_secs(secs).expect("a time")
     }
 
     fn stored(id: &str, seq: u64, leased: bool) -> Stored {

@@ -192,6 +192,7 @@
 //! creates a communication system that's both globally federated and
 //! performance-optimized - perfect for the AI-driven future.
 pub mod synapse;
+pub mod time;
 pub mod types;
 pub mod wire;
 pub use crate::types::SecureMessage;

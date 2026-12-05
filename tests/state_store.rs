@@ -2,14 +2,15 @@
 //! The shared-state store's contract (design: docs/superpowers/specs/2026-10-23-shared-state-design.md,
 //! slice S1), as cases generic over the store, run against memory and redb.
 
-use chrono::{DateTime, TimeZone, Utc};
 use synapse::state::{
     Blocker, Caller, Change, Condition, FactSpec, Filter, MemoryState, NewRecord, Op, Patch, State,
     StateError, StateStore, fold, verify_chain,
 };
+use synapse::time::Timestamp;
 
-fn t(n: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 23, 12, 0, 0).unwrap() + chrono::Duration::seconds(n)
+fn t(n: i64) -> Timestamp {
+    "2026-10-23T12:00:00Z".parse::<Timestamp>().unwrap()
+        + synapse::time::SignedDuration::from_secs(n)
 }
 
 fn caller(role: &str) -> Caller {

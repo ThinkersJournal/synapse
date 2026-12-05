@@ -124,7 +124,7 @@ mod durable {
             Mailbox::open(
                 RedbStore::open(&path).unwrap(),
                 MailConfig::default(),
-                suite::t0() - chrono::Duration::seconds(1),
+                suite::t0() - synapse::time::SignedDuration::from_secs(1),
             )
             .unwrap()
         };

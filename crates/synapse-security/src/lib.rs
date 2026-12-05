@@ -11,10 +11,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
 use synapse::security_events::{
     Alert, AlertPolicy, SecurityEvent, SecurityEventKind, SecuritySink, sanitize,
 };
+use synapse::time::Timestamp;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -161,13 +161,13 @@ impl<T: AlertTransport> AlertSink<T> {
     }
 
     /// Sends any digests that are due; call periodically.
-    pub fn flush(&self, now: DateTime<Utc>) {
+    pub fn flush(&self, now: Timestamp) {
         for alert in self.policy.flush(now) {
             self.deliver(&alert, now);
         }
     }
 
-    fn deliver(&self, alert: &Alert, at: DateTime<Utc>) {
+    fn deliver(&self, alert: &Alert, at: Timestamp) {
         if let Err(reason) = self.transport.send(alert) {
             let failure = SecurityEvent::new(
                 at,

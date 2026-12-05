@@ -24,10 +24,10 @@ use super::{
 use crate::certificate::RevocationLookup;
 use crate::keystore::Keystore;
 use crate::roles::{ClaimRequest, Superseded, sign_claim};
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use crate::time::{SignedDuration, Timestamp};
 
-pub fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 2, 12, 0, 0).unwrap()
+pub fn t0() -> Timestamp {
+    "2026-10-02T12:00:00Z".parse::<Timestamp>().unwrap()
 }
 
 struct NoRevocations;
@@ -80,7 +80,7 @@ impl Ids {
         &self.path
     }
 
-    pub fn request(&self, role: &str, now: DateTime<Utc>) -> ClaimRequest {
+    pub fn request(&self, role: &str, now: Timestamp) -> ClaimRequest {
         let n = self.nonce.get().wrapping_add(1);
         self.nonce.set(n);
         let identity = self.store.role(role, t0()).expect("role");
@@ -92,7 +92,7 @@ impl Ids {
         &self,
         mailbox: &mut Mailbox<S>,
         role: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<crate::roles::Grant, MailError> {
         let req = self.request(role, now);
         let key_id = self.store.account().key_id;
@@ -106,12 +106,7 @@ impl Ids {
     }
 
     /// Claim `role` (e.g. "lane") on `mailbox`; returns the granted epoch.
-    pub fn claim<S: MailStore>(
-        &self,
-        mailbox: &mut Mailbox<S>,
-        role: &str,
-        now: DateTime<Utc>,
-    ) -> u64 {
+    pub fn claim<S: MailStore>(&self, mailbox: &mut Mailbox<S>, role: &str, now: Timestamp) -> u64 {
         let req = self.request(role, now);
         let key_id = self.store.account().key_id;
         let key = self.store.account_public_key();
@@ -128,7 +123,12 @@ impl Ids {
 }
 
 pub fn open<S: MailStore>(store: S) -> Mailbox<S> {
-    Mailbox::open_volatile(store, MailConfig::default(), t0() - Duration::seconds(1)).expect("open")
+    Mailbox::open_volatile(
+        store,
+        MailConfig::default(),
+        t0() - SignedDuration::from_secs(1),
+    )
+    .expect("open")
 }
 
 pub fn env(id: &str, to: &str, body: &[u8]) -> Envelope {
@@ -165,11 +165,11 @@ pub fn enqueue_then_fetch_leases_and_hides<S: MailStore>(make: impl Fn() -> S) {
     assert_eq!(got[0].attempts, 1);
     assert_eq!(
         got[0].lease_until,
-        t0() + Duration::seconds(60),
+        t0() + SignedDuration::from_secs(60),
         "default lease is 60s"
     );
     let again = mb
-        .fetch(LANE, epoch, 10, None, t0() + Duration::seconds(59))
+        .fetch(LANE, epoch, 10, None, t0() + SignedDuration::from_secs(59))
         .unwrap();
     assert!(
         again.is_empty(),
@@ -200,7 +200,7 @@ pub fn a_declared_mode_rides_with_the_message_and_survives_a_re_lease<S: MailSto
         "no mode declared, none invented"
     );
     let again = mb
-        .fetch(LANE, epoch, 10, None, t0() + Duration::seconds(61))
+        .fetch(LANE, epoch, 10, None, t0() + SignedDuration::from_secs(61))
         .unwrap();
     assert_eq!(
         ids_of(&again),
@@ -226,7 +226,7 @@ pub fn an_expired_lease_redelivers_in_order<S: MailStore>(make: impl Fn() -> S) 
         ids_of(&mb.fetch(LANE, epoch, 2, None, t0()).unwrap()),
         ["m1", "m2"]
     );
-    let later = t0() + Duration::seconds(61);
+    let later = t0() + SignedDuration::from_secs(61);
     let redelivered = mb.fetch(LANE, epoch, 10, None, later).unwrap();
     assert_eq!(
         ids_of(&redelivered),
@@ -244,7 +244,7 @@ pub fn ack_removes_for_good_and_a_resend_is_a_duplicate<S: MailStore>(make: impl
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
     mb.fetch(LANE, epoch, 10, None, t0()).unwrap();
     assert_eq!(mb.ack(LANE, epoch, "m1", t0()).unwrap(), Acked::Removed);
-    let much_later = t0() + Duration::hours(1);
+    let much_later = t0() + SignedDuration::from_hours(1);
     assert!(
         mb.fetch(LANE, epoch, 10, None, much_later)
             .unwrap()
@@ -286,16 +286,16 @@ pub fn a_superseded_epoch_cannot_fetch_or_ack<S: MailStore>(make: impl Fn() -> S
     let old = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
     mb.fetch(LANE, old, 10, None, t0()).unwrap();
-    let new = ids.claim(&mut mb, "lane", t0() + Duration::seconds(1));
+    let new = ids.claim(&mut mb, "lane", t0() + SignedDuration::from_secs(1));
     assert_eq!(new, old + 1);
     let current = Superseded { current: new };
     assert_eq!(
-        mb.fetch(LANE, old, 10, None, t0() + Duration::seconds(2))
+        mb.fetch(LANE, old, 10, None, t0() + SignedDuration::from_secs(2))
             .unwrap_err(),
         MailError::Superseded(current)
     );
     assert_eq!(
-        mb.ack(LANE, old, "m1", t0() + Duration::seconds(2))
+        mb.ack(LANE, old, "m1", t0() + SignedDuration::from_secs(2))
             .unwrap_err(),
         MailError::Superseded(current)
     );
@@ -307,7 +307,7 @@ pub fn a_takeover_frees_the_old_leases_at_once<S: MailStore>(make: impl Fn() -> 
     let old = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
     mb.fetch(LANE, old, 10, None, t0()).unwrap();
-    let soon = t0() + Duration::seconds(2); // well inside the old 60s lease
+    let soon = t0() + SignedDuration::from_secs(2); // well inside the old 60s lease
     let new = ids.claim(&mut mb, "lane", soon);
     let got = mb.fetch(LANE, new, 10, None, soon).unwrap();
     assert_eq!(
@@ -333,7 +333,7 @@ pub fn only_the_lease_holder_acks<S: MailStore>(make: impl Fn() -> S) {
         MailError::NotFound
     );
     mb.fetch(LANE, epoch, 10, None, t0()).unwrap();
-    let after_expiry = t0() + Duration::seconds(90);
+    let after_expiry = t0() + SignedDuration::from_secs(90);
     assert_eq!(
         mb.ack(LANE, epoch, "m1", after_expiry).unwrap(),
         Acked::Removed,
@@ -377,7 +377,7 @@ pub fn nack_removes_for_good_reports_the_sender_and_is_idempotent<S: MailStore>(
         "{got:?}"
     );
     // Gone for good: not redelivered, a resend of the same id is a duplicate, a repeat is a no-op.
-    let later = t0() + chrono::Duration::hours(1);
+    let later = t0() + SignedDuration::from_hours(1);
     assert!(mb.fetch(LANE, epoch, 10, None, later).unwrap().is_empty());
     assert_eq!(
         mb.nack(LANE, epoch, "m1", later).unwrap(),
@@ -398,7 +398,8 @@ pub fn the_bound_refuses_by_count_and_by_bytes_and_keeps_the_queue<S: MailStore>
         max_bytes: 10,
         ..MailConfig::default()
     };
-    let mut mb = Mailbox::open_volatile(make(), config, t0() - Duration::seconds(1)).expect("open");
+    let mut mb =
+        Mailbox::open_volatile(make(), config, t0() - SignedDuration::from_secs(1)).expect("open");
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m1", LANE, b"abcd"), t0()).unwrap();
     assert_eq!(
@@ -433,7 +434,8 @@ pub fn a_full_queue_still_takes_a_daemon_notice_but_not_ordinary_mail<S: MailSto
         max_messages: 1,
         ..MailConfig::default()
     };
-    let mut mb = Mailbox::open_volatile(make(), config, t0() - Duration::seconds(1)).expect("open");
+    let mut mb =
+        Mailbox::open_volatile(make(), config, t0() - SignedDuration::from_secs(1)).expect("open");
     mb.set_single_delivery_sender("synapsed@acct".to_string());
     let _epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
@@ -498,7 +500,7 @@ pub fn sweep_deletes_old_acked_history_never_queued_mail<S: MailStore>(make: imp
     mb.fetch(LANE, epoch, 1, None, t0()).unwrap();
     mb.ack(LANE, epoch, "acked", t0()).unwrap();
 
-    let eight_days = t0() + Duration::days(8);
+    let eight_days = t0() + SignedDuration::from_hours(24 * 8);
     assert_eq!(
         mb.sweep(eight_days).unwrap(),
         1,
@@ -518,7 +520,7 @@ pub fn a_lease_outside_the_range_is_refused<S: MailStore>(make: impl Fn() -> S) 
     let ids = Ids::new();
     let mut mb = open(make());
     let epoch = ids.claim(&mut mb, "lane", t0());
-    for lease in [Duration::seconds(4), Duration::minutes(16)] {
+    for lease in [SignedDuration::from_secs(4), SignedDuration::from_mins(16)] {
         assert_eq!(
             mb.fetch(LANE, epoch, 1, Some(lease), t0()).unwrap_err(),
             MailError::LeaseOutOfRange
@@ -526,16 +528,16 @@ pub fn a_lease_outside_the_range_is_refused<S: MailStore>(make: impl Fn() -> S) 
     }
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
     let got = mb
-        .fetch(LANE, epoch, 1, Some(Duration::minutes(15)), t0())
+        .fetch(LANE, epoch, 1, Some(SignedDuration::from_mins(15)), t0())
         .unwrap();
-    assert_eq!(got[0].lease_until, t0() + Duration::minutes(15));
+    assert_eq!(got[0].lease_until, t0() + SignedDuration::from_mins(15));
 }
 
 pub fn mail_waits_for_a_role_that_has_not_claimed_yet<S: MailStore>(make: impl Fn() -> S) {
     let ids = Ids::new();
     let mut mb = open(make());
     mb.enqueue(env("early", LANE, b"x"), t0()).unwrap();
-    let later = t0() + Duration::minutes(10);
+    let later = t0() + SignedDuration::from_mins(10);
     let epoch = ids.claim(&mut mb, "lane", later);
     assert_eq!(
         ids_of(&mb.fetch(LANE, epoch, 10, None, later).unwrap()),
@@ -585,10 +587,14 @@ pub fn role_liveness_is_written_through_the_store<S: MailStore>(make: impl Fn() 
     let ids = Ids::new();
     let mut mb = open(make());
     ids.claim(&mut mb, "lane", t0());
-    let seen = t0() + Duration::hours(2);
-    let ttl = Duration::days(30);
+    let seen = t0() + SignedDuration::from_hours(2);
+    let ttl = SignedDuration::from_hours(24 * 30);
     let retired = mb
-        .maintain_roles(&[(LANE.to_string(), seen)], t0() + Duration::days(10), ttl)
+        .maintain_roles(
+            &[(LANE.to_string(), seen)],
+            t0() + SignedDuration::from_hours(24 * 10),
+            ttl,
+        )
         .unwrap();
     assert!(retired.is_empty(), "seen and young: nothing retired");
     let persisted = |mb: &Mailbox<S>| {
@@ -611,7 +617,7 @@ pub fn role_liveness_is_written_through_the_store<S: MailStore>(make: impl Fn() 
         Some(seen),
         "the sighting was written"
     );
-    let late = seen + ttl + Duration::days(1);
+    let late = seen + ttl + SignedDuration::from_hours(24);
     assert_eq!(
         mb.maintain_roles(&[], late, ttl).unwrap(),
         [LANE.to_string()]
@@ -624,14 +630,14 @@ pub fn role_liveness_is_written_through_the_store<S: MailStore>(make: impl Fn() 
     assert!(mb.maintain_roles(&[], late, ttl).unwrap().is_empty());
 }
 
-fn depth_of<S: MailStore>(mb: &Mailbox<S>, global_id: &str, now: DateTime<Utc>) -> Depth {
+fn depth_of<S: MailStore>(mb: &Mailbox<S>, global_id: &str, now: Timestamp) -> Depth {
     *mb.depths(now)
         .expect("depths")
         .get(global_id)
         .expect("a claimed role has a depth")
 }
 
-fn depth(queued: usize, leased: usize, oldest: Option<DateTime<Utc>>) -> Depth {
+fn depth(queued: usize, leased: usize, oldest: Option<Timestamp>) -> Depth {
     Depth {
         queued,
         leased,
@@ -647,7 +653,7 @@ pub fn depths_count_queued_and_leased_per_role<S: MailStore>(make: impl Fn() -> 
     let mut mb = open(make());
     let epoch = ids.claim(&mut mb, "lane", t0());
     assert_eq!(depth_of(&mb, LANE, t0()), depth(0, 0, None), "no mail yet");
-    let t1 = t0() + Duration::seconds(1);
+    let t1 = t0() + SignedDuration::from_secs(1);
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
     mb.enqueue(env("m2", LANE, b"yy"), t1).unwrap();
     assert_eq!(depth_of(&mb, LANE, t1), depth(2, 0, Some(t0())));
@@ -675,10 +681,10 @@ pub fn an_expired_or_superseded_lease_counts_as_queued<S: MailStore>(make: impl 
     let mut mb = open(make());
     let old = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m1", LANE, b"x"), t0()).unwrap();
-    mb.fetch(LANE, old, 1, Some(Duration::seconds(5)), t0())
+    mb.fetch(LANE, old, 1, Some(SignedDuration::from_secs(5)), t0())
         .unwrap();
     assert_eq!(depth_of(&mb, LANE, t0()), depth(0, 1, Some(t0())));
-    let expired = t0() + Duration::seconds(5);
+    let expired = t0() + SignedDuration::from_secs(5);
     assert_eq!(
         depth_of(&mb, LANE, expired),
         depth(1, 0, Some(t0())),
@@ -686,7 +692,7 @@ pub fn an_expired_or_superseded_lease_counts_as_queued<S: MailStore>(make: impl 
     );
     mb.fetch(LANE, old, 1, None, expired).unwrap();
     assert_eq!(depth_of(&mb, LANE, expired), depth(0, 1, Some(t0())));
-    let soon = expired + Duration::seconds(1);
+    let soon = expired + SignedDuration::from_secs(1);
     ids.claim(&mut mb, "lane", soon);
     assert_eq!(
         depth_of(&mb, LANE, soon),
@@ -802,7 +808,8 @@ pub fn enqueue_many_queues_each_copy_skips_a_full_queue_and_dedupes<S: MailStore
         max_messages: 1,
         ..MailConfig::default()
     };
-    let mut mb = Mailbox::open_volatile(make(), config, t0() - Duration::seconds(1)).expect("open");
+    let mut mb =
+        Mailbox::open_volatile(make(), config, t0() - SignedDuration::from_secs(1)).expect("open");
     mb.enqueue(env("filler", "b@acct", b"x"), t0()).unwrap();
     let copies = [
         env("room-post", "a@acct", b"hello"),
@@ -841,16 +848,17 @@ pub fn a_message_leased_max_deliveries_times_goes_dead_and_is_kept<S: MailStore>
         max_deliveries: 3,
         ..MailConfig::default()
     };
-    let mut mb = Mailbox::open_volatile(make(), config, t0() - Duration::seconds(1)).expect("open");
+    let mut mb =
+        Mailbox::open_volatile(make(), config, t0() - SignedDuration::from_secs(1)).expect("open");
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("poison", LANE, b"payload"), t0()).unwrap();
     for round in 0..3 {
-        let at = t0() + Duration::seconds(61 * round);
+        let at = t0() + SignedDuration::from_secs(61 * round);
         let got = mb.fetch(LANE, epoch, 10, None, at).unwrap();
         assert_eq!(ids_of(&got), ["poison"], "lease {}", round + 1);
         assert_eq!(got[0].attempts, round as u32 + 1);
     }
-    let at = t0() + Duration::seconds(61 * 3);
+    let at = t0() + SignedDuration::from_secs(61 * 3);
     assert!(
         mb.fetch(LANE, epoch, 10, None, at).unwrap().is_empty(),
         "past the cap it is not leased again"
@@ -874,13 +882,18 @@ pub fn a_message_leased_max_deliveries_times_goes_dead_and_is_kept<S: MailStore>
 
 fn backoff_config() -> MailConfig {
     MailConfig {
-        redelivery_gaps: [2, 4, 8, 16].map(Duration::minutes).to_vec(),
+        redelivery_gaps: [2, 4, 8, 16].map(SignedDuration::from_mins).to_vec(),
         ..MailConfig::default()
     }
 }
 
 fn backoff_mailbox<S: MailStore>(make: &impl Fn() -> S) -> Mailbox<S> {
-    Mailbox::open_volatile(make(), backoff_config(), t0() - Duration::seconds(1)).expect("open")
+    Mailbox::open_volatile(
+        make(),
+        backoff_config(),
+        t0() - SignedDuration::from_secs(1),
+    )
+    .expect("open")
 }
 
 /// Deliver `m` at 0, 2, 6 and 14 minutes (gaps 2, 4, 8, 16) and check each lease, so the tests
@@ -888,10 +901,10 @@ fn backoff_mailbox<S: MailStore>(make: &impl Fn() -> S) -> Mailbox<S> {
 fn deliver_on_schedule<S: MailStore>(mb: &mut Mailbox<S>, epoch: u64, upto: usize) {
     let gaps = [2i64, 4, 8, 16];
     for (n, minute) in [0i64, 2, 6, 14].into_iter().take(upto).enumerate() {
-        let at = t0() + Duration::minutes(minute);
+        let at = t0() + SignedDuration::from_mins(minute);
         if minute > 0 {
             assert!(
-                mb.fetch(LANE, epoch, 10, None, at - Duration::seconds(1))
+                mb.fetch(LANE, epoch, 10, None, at - SignedDuration::from_secs(1))
                     .unwrap()
                     .is_empty(),
                 "still hidden a second before minute {minute}"
@@ -900,7 +913,7 @@ fn deliver_on_schedule<S: MailStore>(mb: &mut Mailbox<S>, epoch: u64, upto: usiz
         let got = mb.fetch(LANE, epoch, 10, None, at).unwrap();
         assert_eq!(ids_of(&got), ["m"], "delivery {} at minute {minute}", n + 1);
         assert_eq!(got[0].attempts, n as u32 + 1);
-        assert_eq!(got[0].lease_until, at + Duration::minutes(gaps[n]));
+        assert_eq!(got[0].lease_until, at + SignedDuration::from_mins(gaps[n]));
     }
 }
 
@@ -915,9 +928,9 @@ pub fn redelivery_backs_off_then_goes_dead_and_names_the_sender<S: MailStore>(
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m", LANE, b"x"), t0()).unwrap();
     deliver_on_schedule(&mut mb, epoch, 4);
-    let end = t0() + Duration::minutes(30);
+    let end = t0() + SignedDuration::from_mins(30);
     assert!(
-        mb.dead_exhausted(end - Duration::seconds(1))
+        mb.dead_exhausted(end - SignedDuration::from_secs(1))
             .unwrap()
             .is_empty(),
         "the last lease has not run out"
@@ -940,7 +953,7 @@ pub fn redelivery_backs_off_then_goes_dead_and_names_the_sender<S: MailStore>(
         1,
         "kept, body and all"
     );
-    let later = end + Duration::minutes(1);
+    let later = end + SignedDuration::from_mins(1);
     assert!(mb.fetch(LANE, epoch, 10, None, later).unwrap().is_empty());
     assert!(
         mb.dead_exhausted(later).unwrap().is_empty(),
@@ -956,7 +969,7 @@ pub fn a_polling_reader_also_reports_the_exhausted_message<S: MailStore>(make: i
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m", LANE, b"x"), t0()).unwrap();
     deliver_on_schedule(&mut mb, epoch, 4);
-    let end = t0() + Duration::minutes(30);
+    let end = t0() + SignedDuration::from_mins(30);
     assert!(mb.fetch(LANE, epoch, 10, None, end).unwrap().is_empty());
     assert_eq!(depth_of(&mb, LANE, end).dead, 1);
     let gone = mb.dead_exhausted(end).unwrap();
@@ -974,17 +987,17 @@ pub fn an_ack_at_the_second_attempt_ends_the_schedule_with_no_notice<S: MailStor
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m", LANE, b"x"), t0()).unwrap();
     deliver_on_schedule(&mut mb, epoch, 2);
-    let at = t0() + Duration::minutes(2);
+    let at = t0() + SignedDuration::from_mins(2);
     assert_eq!(mb.ack(LANE, epoch, "m", at).unwrap(), Acked::Removed);
     for minute in [3, 6, 14, 30, 45] {
-        let at = t0() + Duration::minutes(minute);
+        let at = t0() + SignedDuration::from_mins(minute);
         assert!(
             mb.fetch(LANE, epoch, 10, None, at).unwrap().is_empty(),
             "minute {minute}"
         );
         assert!(mb.dead_exhausted(at).unwrap().is_empty(), "minute {minute}");
     }
-    let depth = depth_of(&mb, LANE, t0() + Duration::minutes(45));
+    let depth = depth_of(&mb, LANE, t0() + SignedDuration::from_mins(45));
     assert_eq!((depth.queued, depth.leased, depth.dead), (0, 0, 0));
 }
 
@@ -996,13 +1009,13 @@ pub fn a_restart_mid_schedule_gets_the_message_again<S: MailStore>(make: impl Fn
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m", LANE, b"x"), t0()).unwrap();
     deliver_on_schedule(&mut mb, epoch, 2);
-    let restart = t0() + Duration::minutes(3);
+    let restart = t0() + SignedDuration::from_mins(3);
     let epoch2 = ids.claim(&mut mb, "lane", restart);
     assert!(epoch2 > epoch);
     let got = mb.fetch(LANE, epoch2, 10, None, restart).unwrap();
     assert_eq!(ids_of(&got), ["m"]);
     assert_eq!(got[0].attempts, 3, "the count survives the restart");
-    assert_eq!(got[0].lease_until, restart + Duration::minutes(8));
+    assert_eq!(got[0].lease_until, restart + SignedDuration::from_mins(8));
 }
 
 /// A message set aside for lack of an ack is not lost to a restart: the role's next claim puts it
@@ -1015,15 +1028,15 @@ pub fn a_dead_message_is_delivered_again_when_the_role_next_claims<S: MailStore>
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m", LANE, b"x"), t0()).unwrap();
     deliver_on_schedule(&mut mb, epoch, 4);
-    let end = t0() + Duration::minutes(30);
+    let end = t0() + SignedDuration::from_mins(30);
     assert_eq!(mb.dead_exhausted(end).unwrap().len(), 1);
-    let back = end + Duration::minutes(1);
+    let back = end + SignedDuration::from_mins(1);
     let epoch2 = ids.claim(&mut mb, "lane", back);
     assert!(mb.dead_letters(LANE, epoch2).unwrap().is_empty());
     let got = mb.fetch(LANE, epoch2, 10, None, back).unwrap();
     assert_eq!(ids_of(&got), ["m"]);
     assert_eq!(got[0].attempts, 1, "a fresh count");
-    assert_eq!(got[0].lease_until, back + Duration::minutes(2));
+    assert_eq!(got[0].lease_until, back + SignedDuration::from_mins(2));
 }
 
 /// A full dead set never costs a message: the one past the cap stays queued and is leased again.
@@ -1034,11 +1047,12 @@ pub fn a_full_dead_set_keeps_the_message_queued<S: MailStore>(make: impl Fn() ->
         max_messages: 1,
         ..MailConfig::default()
     };
-    let mut mb = Mailbox::open_volatile(make(), config, t0() - Duration::seconds(1)).expect("open");
+    let mut mb =
+        Mailbox::open_volatile(make(), config, t0() - SignedDuration::from_secs(1)).expect("open");
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("first", LANE, b"a"), t0()).unwrap();
     mb.fetch(LANE, epoch, 10, None, t0()).unwrap();
-    let t1 = t0() + Duration::seconds(61);
+    let t1 = t0() + SignedDuration::from_secs(61);
     assert!(mb.fetch(LANE, epoch, 10, None, t1).unwrap().is_empty());
     assert_eq!(
         depth_of(&mb, LANE, t1).dead,
@@ -1047,7 +1061,7 @@ pub fn a_full_dead_set_keeps_the_message_queued<S: MailStore>(make: impl Fn() ->
     );
     mb.enqueue(env("second", LANE, b"b"), t1).unwrap();
     mb.fetch(LANE, epoch, 10, None, t1).unwrap();
-    let t2 = t1 + Duration::seconds(61);
+    let t2 = t1 + SignedDuration::from_secs(61);
     let got = mb.fetch(LANE, epoch, 10, None, t2).unwrap();
     assert_eq!(
         ids_of(&got),
@@ -1065,11 +1079,12 @@ pub fn a_dead_message_can_be_requeued<S: MailStore>(make: impl Fn() -> S) {
         max_deliveries: 1,
         ..MailConfig::default()
     };
-    let mut mb = Mailbox::open_volatile(make(), config, t0() - Duration::seconds(1)).expect("open");
+    let mut mb =
+        Mailbox::open_volatile(make(), config, t0() - SignedDuration::from_secs(1)).expect("open");
     let epoch = ids.claim(&mut mb, "lane", t0());
     mb.enqueue(env("m", LANE, b"x"), t0()).unwrap();
     mb.fetch(LANE, epoch, 10, None, t0()).unwrap();
-    let t1 = t0() + Duration::seconds(61);
+    let t1 = t0() + SignedDuration::from_secs(61);
     assert!(mb.fetch(LANE, epoch, 10, None, t1).unwrap().is_empty());
     assert_eq!(
         mb.requeue_dead(LANE, epoch, "nope").unwrap_err(),
@@ -1098,8 +1113,12 @@ pub fn declares_the_needed_durability<S: MailStore>(make: impl Fn() -> S) {
         declared >= REQUIRED_DURABILITY,
         "store declares {declared}, the mailbox requires {REQUIRED_DURABILITY}"
     );
-    Mailbox::open(store, MailConfig::default(), t0() - Duration::seconds(1))
-        .expect("Mailbox::open accepts a store declaring the required class");
+    Mailbox::open(
+        store,
+        MailConfig::default(),
+        t0() - SignedDuration::from_secs(1),
+    )
+    .expect("Mailbox::open accepts a store declaring the required class");
 }
 
 /// The refusal side: a store declaring below the requirement is refused with the declared and
@@ -1113,9 +1132,13 @@ pub fn a_store_declaring_less_is_refused<S: MailStore>(make: impl Fn() -> S) {
         return;
     }
     let declared = store.durability();
-    let err = Mailbox::open(store, MailConfig::default(), t0() - Duration::seconds(1))
-        .err()
-        .expect("a weaker store is refused");
+    let err = Mailbox::open(
+        store,
+        MailConfig::default(),
+        t0() - SignedDuration::from_secs(1),
+    )
+    .err()
+    .expect("a weaker store is refused");
     assert_eq!(
         err,
         MailError::DurabilityTooWeak {
@@ -1166,7 +1189,7 @@ pub fn a_stalled_backend_returns_an_error_not_a_hang<S: MailStore>(
     let mut mb = Mailbox::open_volatile(
         make(stall.clone()),
         MailConfig::default(),
-        t0() - Duration::seconds(1),
+        t0() - SignedDuration::from_secs(1),
     )
     .expect("open");
     mb.enqueue(env("one", "lane@acct", b"1"), t0())
@@ -1187,9 +1210,15 @@ pub fn a_stalled_backend_returns_an_error_not_a_hang<S: MailStore>(
     mb.enqueue(env("two", "lane@acct", b"2"), t0())
         .expect("the retry once the backend answers");
     let ids = Ids::new();
-    let epoch = ids.claim(&mut mb, "lane", t0() + Duration::seconds(1));
+    let epoch = ids.claim(&mut mb, "lane", t0() + SignedDuration::from_secs(1));
     let got = mb
-        .fetch("lane@acct", epoch, 10, None, t0() + Duration::seconds(2))
+        .fetch(
+            "lane@acct",
+            epoch,
+            10,
+            None,
+            t0() + SignedDuration::from_secs(2),
+        )
         .expect("fetch");
     let mut seen: Vec<&str> = got.iter().map(|d| d.envelope.message_id.as_str()).collect();
     seen.sort_unstable();

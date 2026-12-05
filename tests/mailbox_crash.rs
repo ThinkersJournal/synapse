@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use chrono::{DateTime, Duration, Utc};
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{MailConfig, MailError, MailStore, MailTxn, Mailbox, RedbStore};
+use synapse::time::{SignedDuration, Timestamp};
 
 const LANE: &str = "lane@acct";
 
@@ -69,11 +69,11 @@ fn fresh_db() -> PathBuf {
 }
 
 /// When the child opens its mailbox (after every claim the parent made).
-fn child_now() -> DateTime<Utc> {
-    suite::t0() + Duration::minutes(1)
+fn child_now() -> Timestamp {
+    suite::t0() + SignedDuration::from_mins(1)
 }
 
-fn open_at(path: &Path, now: DateTime<Utc>) -> Mailbox<RedbStore> {
+fn open_at(path: &Path, now: Timestamp) -> Mailbox<RedbStore> {
     Mailbox::open(RedbStore::open(path).unwrap(), MailConfig::default(), now).expect("open")
 }
 
@@ -114,7 +114,7 @@ fn child_entry() {
         .parse()
         .unwrap();
     let now = child_now();
-    let at = now + Duration::seconds(1);
+    let at = now + SignedDuration::from_secs(1);
 
     if op == "commit-then-abort" {
         let mut mb = open_at(&db, now);
@@ -143,7 +143,7 @@ fn child_entry() {
 
 /// Parent setup: claim `lane`, then run `prep`; returns the claimed epoch.
 fn prepare(db: &Path, ids: &suite::Ids, prep: impl FnOnce(&mut Mailbox<RedbStore>, u64)) -> u64 {
-    let mut mb = open_at(db, suite::t0() - Duration::seconds(1));
+    let mut mb = open_at(db, suite::t0() - SignedDuration::from_secs(1));
     let epoch = ids.claim(&mut mb, "lane", suite::t0());
     prep(&mut mb, epoch);
     epoch
@@ -224,9 +224,9 @@ fn a_death_mid_claim_leaves_the_old_epoch() {
         !run_child("claim", &db, &ids, epoch).success(),
         "the child must die"
     );
-    let later = child_now() + Duration::minutes(1);
+    let later = child_now() + SignedDuration::from_mins(1);
     let mut mb = open_at(&db, later);
-    let next = ids.claim(&mut mb, "lane", later + Duration::seconds(1));
+    let next = ids.claim(&mut mb, "lane", later + SignedDuration::from_secs(1));
     assert_eq!(
         next,
         epoch + 1,

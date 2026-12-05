@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Demonstration of the Synapse Email Server with automatic connectivity detection
-use chrono::Utc;
 use std::collections::HashMap;
+use synapse::time::Timestamp;
 use synapse::{
     email_server::{ConnectivityDetector, SynapseAuthHandler},
     error::Result,
@@ -84,7 +84,7 @@ async fn main() -> Result<()> {
         from_global_id: "sender@synapse.local".to_string(),
         encrypted_content: "Hello from EMRP Email Server!".as_bytes().to_vec(),
         sender_proof: synapse::sender_auth::SenderProof::unsigned(),
-        timestamp: DateTimeWrapper(Utc::now()),
+        timestamp: DateTimeWrapper(Timestamp::now()),
         security_level: SecurityLevel::Public,
         routing_path: vec![],
         metadata: HashMap::new(),

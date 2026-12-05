@@ -2,8 +2,8 @@
 //! High-performance IMAP server for EMRP
 
 use crate::error::{Result, SynapseError};
+use crate::time::Timestamp;
 use crate::types::SecureMessage;
-use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -247,7 +247,7 @@ impl SynapseImapServer {
                 let username = parts[2].trim_matches('"');
                 let password = parts[3].trim_matches('"');
                 let surface = "email/imap-login";
-                let now = Utc::now();
+                let now = Timestamp::now();
 
                 // A locked username or source reads exactly like a wrong password, and the
                 // password is not checked (hardening P7).

@@ -14,9 +14,9 @@
 
 use std::time::{Duration as StdDuration, Instant};
 
-use chrono::Duration;
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{MailConfig, Mailbox, RedbStore};
+use synapse::time::SignedDuration;
 
 fn stats(label: &str, mut samples: Vec<StdDuration>) {
     samples.sort();
@@ -35,7 +35,7 @@ fn main() {
     let store = RedbStore::open(&dir.path().join("mailbox.redb")).unwrap();
     let config = MailConfig::default();
     let per_role = config.max_messages;
-    let mut mb = Mailbox::open(store, config, suite::t0() - Duration::seconds(1)).unwrap();
+    let mut mb = Mailbox::open(store, config, suite::t0() - SignedDuration::from_secs(1)).unwrap();
     let ids = suite::Ids::new();
     let body = vec![b'x'; 1024];
     let now = suite::t0();

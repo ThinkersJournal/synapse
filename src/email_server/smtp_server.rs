@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 /// High-performance SMTP server for EMRP
 use crate::error::{Result, SynapseError};
+use crate::time::Timestamp;
 use crate::types::SecureMessage;
-use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -255,7 +255,7 @@ impl SynapseSmtpServer {
     /// Handle individual SMTP connection
     async fn handle_connection(&self, mut stream: TcpStream) -> Result<()> {
         let source = super::security::source_ip(stream.peer_addr());
-        if !self.security.connection_allowed(&source, Utc::now()) {
+        if !self.security.connection_allowed(&source, Timestamp::now()) {
             stream
                 .write_all(b"421 4.7.0 Too many connections, try again later\r\n")
                 .await?;
@@ -440,7 +440,7 @@ impl SynapseSmtpServer {
                                     let password = auth_parts[2];
                                     let surface = "email/smtp-auth";
                                     let source = session.source.clone();
-                                    let now = Utc::now();
+                                    let now = Timestamp::now();
 
                                     // A locked username or source reads exactly like a wrong
                                     // password, and the password is not checked (hardening P7).
@@ -479,7 +479,10 @@ impl SynapseSmtpServer {
                 if self.config.require_auth && !session.authenticated {
                     return Ok("530 Authentication required\r\n".to_string());
                 }
-                if !self.security.message_allowed(&session.source, Utc::now()) {
+                if !self
+                    .security
+                    .message_allowed(&session.source, Timestamp::now())
+                {
                     return Ok("451 4.7.1 Too many messages, try again later\r\n".to_string());
                 }
 

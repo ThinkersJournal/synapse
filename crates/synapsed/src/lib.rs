@@ -50,7 +50,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -65,6 +64,7 @@ use synapse::security_events::{
     Alert, AlertConfig, AlertPolicy, FailureLimiter, LimiterConfig, SecurityEvent,
     SecurityEventKind, SecuritySink, Verdict,
 };
+use synapse::time::Timestamp;
 use synapse_security::{AlertSink, AlertTransport, FanoutSink, FileSink};
 
 pub mod launch;
@@ -204,7 +204,10 @@ const STATS_FLUSH: std::time::Duration = std::time::Duration::from_secs(2);
 /// How often the daemon publishes its request latency for clients to read.
 const LATENCY_PUBLISH: std::time::Duration = std::time::Duration::from_secs(5);
 /// How recently a role must have been heard from to count as online.
-const ONLINE_WINDOW: chrono::Duration = chrono::Duration::seconds(90);
+const ONLINE_WINDOW: synapse::time::SignedDuration = synapse::time::SignedDuration::from_secs(90);
+/// Longer role and redelivery settings are cut to this (1000 years): a timestamp ends at year 9999.
+const MAX_DAYS: u32 = 365_000;
+
 /// A role idle this many days is retired (hidden from `list`, kept) unless `synapsed.toml` says
 /// otherwise: docs/ROLE_LIVENESS_DESIGN.md, the PM's ruling of 2026-10-24.
 const DEFAULT_ROLE_TTL_DAYS: i64 = 30;
@@ -234,11 +237,11 @@ struct Session {
     signing_key: [u8; 32],
     /// When a call last used this session (the claim, until the first call): the sliding window the
     /// session ttl is measured from.
-    last_used: DateTime<Utc>,
+    last_used: Timestamp,
 }
 
 struct Presence {
-    last_seen: DateTime<Utc>,
+    last_seen: Timestamp,
     summary: Option<String>,
     /// Self-reported by the session on heartbeat: untrusted, display and filtering only.
     cwd: Option<String>,
@@ -256,12 +259,12 @@ struct Shared {
     state_nudge: tokio::sync::Notify,
     /// Nonces of signed state writes accepted inside the freshness window, so one signed write is
     /// accepted once. In memory: after a restart the window and `started_at` cover it, as for claims.
-    write_nonces: Mutex<HashMap<String, DateTime<Utc>>>,
+    write_nonces: Mutex<HashMap<String, Timestamp>>,
     presence: Mutex<HashMap<String, Presence>>,
     /// Cumulative per-role counters for `/v1/stats`, loaded from and flushed to `stats.json` in the
     /// home, so a restart keeps them (`since` is when counting began, `daemon_started` this run).
     stats: Mutex<HashMap<String, RoleCounters>>,
-    stats_since: DateTime<Utc>,
+    stats_since: Timestamp,
     /// Set by `count`, cleared by the flusher that writes the file.
     stats_dirty: std::sync::atomic::AtomicBool,
     /// This daemon's account name: it serves `<role>@<account>` only.
@@ -279,7 +282,7 @@ struct Shared {
     /// How long this daemon's own request handling has been taking (a running average, published to
     /// `synapsed-latency.json` for short-lived callers; `docs/CLIENT_TIMEOUTS_DESIGN.md` R4).
     latency: Mutex<synapsed_client::timeout::Estimator>,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     sweep_every: std::time::Duration,
     /// How often to look for messages whose redeliveries ran out (see `Mailbox::dead_exhausted`).
     redelivery_check: std::time::Duration,
@@ -299,30 +302,30 @@ struct Shared {
     /// Who may see and message whom; `<home>/access.json`.
     access: access::Access,
     /// How recently a role must have been heard from to count as online.
-    online_window: chrono::Duration,
+    online_window: synapse::time::SignedDuration,
     /// Size and rate ceilings for a post to a room (docs/ROOMS_DESIGN.md section 10).
     room_limits: RoomLimits,
     /// Recent accepted posts per `room|sender` and per `room`, for the rate limits; in memory.
-    room_rate: Mutex<HashMap<String, std::collections::VecDeque<DateTime<Utc>>>>,
+    room_rate: Mutex<HashMap<String, std::collections::VecDeque<Timestamp>>>,
     /// Room copies that ran out of deliveries, waiting out [`ROOM_NOTICE_GRACE`] so one post
     /// earns its sender one notice, not one per member; in memory.
     room_unacked: Mutex<RoomUnacked>,
     /// Room posts sent `room_any` / `room_all`, waiting for their acks; in memory.
     room_posts: Mutex<room_outcome::Tracker>,
     /// How long such a post waits before its sender is told it timed out.
-    room_outcome_timeout: chrono::Duration,
+    room_outcome_timeout: synapse::time::SignedDuration,
     /// A role idle longer than this is retired by the sweep.
-    role_ttl: chrono::Duration,
+    role_ttl: synapse::time::SignedDuration,
     /// Mail waits this long for an offline role before its senders are told (`[STALLED]`).
-    stall_after: chrono::Duration,
+    stall_after: synapse::time::SignedDuration,
     /// A role that stays stalled is announced again no sooner than this.
-    stall_realert: chrono::Duration,
+    stall_realert: synapse::time::SignedDuration,
     /// The alert roles, who also get one `[STALLED]` digest per announcement.
     stall_digest_roles: Vec<String>,
     /// When each role was last announced as stalled; in memory, so a restart may announce once more.
-    stalled_at: Mutex<HashMap<String, DateTime<Utc>>>,
+    stalled_at: Mutex<HashMap<String, Timestamp>>,
     /// A session unused longer than this is expired (401 `session_expired`).
-    session_ttl: chrono::Duration,
+    session_ttl: synapse::time::SignedDuration,
 }
 
 /// Ceilings for a post to a room (docs/ROOMS_DESIGN.md section 10): a room is chat, and every
@@ -349,11 +352,12 @@ impl Default for RoomLimits {
 
 /// Copies of a room post that ran out of deliveries, per (sender, sender/client id, room): how
 /// many, and when the first did.
-type RoomUnacked = BTreeMap<(String, String, String), (u32, DateTime<Utc>)>;
+type RoomUnacked = BTreeMap<(String, String, String), (u32, Timestamp)>;
 
 /// How long copies of one room post may keep running out of deliveries before the sender is told,
 /// once, how many did.
-const ROOM_NOTICE_GRACE: chrono::Duration = chrono::Duration::seconds(2);
+const ROOM_NOTICE_GRACE: synapse::time::SignedDuration =
+    synapse::time::SignedDuration::from_secs(2);
 
 /// How the daemon waits out an owed failure delay before answering. The default sleeps on the tokio
 /// clock; tests inject one that records the delay instead, so they assert *which* answers were held
@@ -410,8 +414,10 @@ impl Security {
     /// Records a failure on `key` and returns how long its answer must wait, if at all. Never
     /// calls `record_success`: on a global key that would reset an attacker's count.
     fn fail(limiter: &FailureLimiter, key: &str) -> Option<std::time::Duration> {
-        match limiter.record_failure(key, Utc::now()).0 {
-            Verdict::Delay(d) => d.to_std().ok().filter(|d| !d.is_zero()),
+        match limiter.record_failure(key, Timestamp::now()).0 {
+            Verdict::Delay(d) => std::time::Duration::try_from(d)
+                .ok()
+                .filter(|d| !d.is_zero()),
             // `Refuse` needs a lockout, which no limiter here has.
             Verdict::Allow | Verdict::Refuse { .. } => None,
         }
@@ -444,7 +450,7 @@ impl Security {
             entry.last_written = Some(now);
         }
         self.sink.record(&SecurityEvent::new(
-            Utc::now(),
+            Timestamp::now(),
             kind,
             surface,
             subject,
@@ -498,11 +504,11 @@ pub struct SecurityConfig {
 fn budget(free_failures: u32, base_ms: i64, max_ms: i64, max_keys: usize) -> LimiterConfig {
     LimiterConfig {
         free_failures,
-        window: chrono::Duration::minutes(5),
-        base_delay: chrono::Duration::milliseconds(base_ms),
-        max_delay: chrono::Duration::milliseconds(max_ms),
+        window: synapse::time::SignedDuration::from_mins(5),
+        base_delay: synapse::time::SignedDuration::from_millis(base_ms),
+        max_delay: synapse::time::SignedDuration::from_millis(max_ms),
         lockout_after: u32::MAX,
-        lockout: chrono::Duration::zero(),
+        lockout: synapse::time::SignedDuration::ZERO,
         max_keys,
     }
 }
@@ -572,7 +578,7 @@ fn alert_text(alert: &Alert) -> String {
 /// failure becomes an `AlertFailed` line in the event file.
 fn queue_alert(shared: &Shared, roles: &[String], fallback: &Arc<dyn SecuritySink>, alert: &Alert) {
     let body = alert_text(alert).into_bytes();
-    let now = Utc::now();
+    let now = Timestamp::now();
     for role in roles {
         let envelope = Envelope {
             message_id: format!("{ALERT_SENDER}/{}", uuid::Uuid::new_v4()),
@@ -633,7 +639,7 @@ fn deliver_state_notices_once(shared: &Shared) -> bool {
             fire_and_forget: false,
         };
         let queued = match shared.mailbox.lock() {
-            Ok(mut mailbox) => mailbox.enqueue(envelope, Utc::now()).is_ok(),
+            Ok(mut mailbox) => mailbox.enqueue(envelope, Timestamp::now()).is_ok(),
             Err(_) => false,
         };
         if queued && shared.state.notice_delivered(notice.seq).is_ok() {
@@ -652,7 +658,7 @@ async fn deliver_state_notices(shared: Arc<Shared>) {
         // with the checker's reports; look for changes once a minute and after each report.
         if refreshed.elapsed() >= DERIVED_EVERY {
             use synapse::state::StateStore;
-            let _ = shared.state.refresh_derived(Utc::now());
+            let _ = shared.state.refresh_derived(Timestamp::now());
             refreshed = tokio::time::Instant::now();
         }
         if deliver_state_notices_once(&shared) {
@@ -672,7 +678,7 @@ async fn deliver_alerts(shared: Arc<Shared>, mut delivery: AlertDelivery) {
             Some(alert) = delivery.rx.recv() => {
                 queue_alert(&shared, &delivery.roles, &delivery.fallback, &alert);
             }
-            _ = tick.tick() => delivery.sink.flush(Utc::now()),
+            _ = tick.tick() => delivery.sink.flush(Timestamp::now()),
         }
     }
 }
@@ -760,7 +766,7 @@ impl Daemon {
             SECURITY_EVENTS_MAX_BYTES,
         )
         .map_err(|e| DaemonError::Security(e.to_string()))?;
-        let started_at = Utc::now();
+        let started_at = Timestamp::now();
         let mut mailbox =
             Mailbox::open(store, MailConfig::default(), started_at).map_err(DaemonError::Mail)?;
         // The daemon's own notices are delivered once (a stale `[UNACKED]` must not come back).
@@ -814,13 +820,13 @@ impl Daemon {
                 room_rate: Mutex::new(HashMap::new()),
                 room_unacked: Mutex::new(BTreeMap::new()),
                 room_posts: Mutex::new(room_outcome::Tracker::default()),
-                room_outcome_timeout: chrono::Duration::minutes(10),
-                role_ttl: chrono::Duration::days(DEFAULT_ROLE_TTL_DAYS),
-                stall_after: chrono::Duration::minutes(15),
-                stall_realert: chrono::Duration::hours(6),
+                room_outcome_timeout: synapse::time::SignedDuration::from_mins(10),
+                role_ttl: synapse::time::SignedDuration::from_hours(24 * DEFAULT_ROLE_TTL_DAYS),
+                stall_after: synapse::time::SignedDuration::from_mins(15),
+                stall_realert: synapse::time::SignedDuration::from_hours(6),
                 stall_digest_roles: Vec::new(),
                 stalled_at: Mutex::new(HashMap::new()),
-                session_ttl: chrono::Duration::hours(DEFAULT_SESSION_TTL_HOURS),
+                session_ttl: synapse::time::SignedDuration::from_hours(DEFAULT_SESSION_TTL_HOURS),
             },
         })
     }
@@ -913,7 +919,7 @@ impl Daemon {
     /// Sets how long a session may go unused before it expires (default 24 hours). Tests use a short
     /// one; `with_session_ttl_hours` is the configured form. Call after `open`, before `serve`.
     #[must_use]
-    pub fn with_session_ttl(mut self, ttl: chrono::Duration) -> Daemon {
+    pub fn with_session_ttl(mut self, ttl: synapse::time::SignedDuration) -> Daemon {
         self.shared.session_ttl = ttl;
         self
     }
@@ -921,13 +927,15 @@ impl Daemon {
     /// [`Daemon::with_session_ttl`] in whole hours (at least 1). Call after `open`, before `serve`.
     #[must_use]
     pub fn with_session_ttl_hours(self, hours: u32) -> Daemon {
-        self.with_session_ttl(chrono::Duration::hours(i64::from(hours.max(1))))
+        self.with_session_ttl(synapse::time::SignedDuration::from_hours(i64::from(
+            hours.max(1),
+        )))
     }
 
     /// How long an unread message may sit in a queue before it is set aside as expired and its
     /// sender told (`[EXPIRED]`); none by default. Call after `open`, before `serve`.
     #[must_use]
-    pub fn with_queue_ttl(mut self, ttl: Option<chrono::Duration>) -> Daemon {
+    pub fn with_queue_ttl(mut self, ttl: Option<synapse::time::SignedDuration>) -> Daemon {
         self.shared
             .mailbox
             .get_mut()
@@ -940,12 +948,20 @@ impl Daemon {
     /// The count of gaps is also how many deliveries it gets before it is set aside as dead and its
     /// sender is told; empty turns the back-off off. Call after `open`, before `serve`.
     #[must_use]
-    pub fn with_redelivery_gaps(mut self, gaps: Vec<chrono::Duration>) -> Daemon {
+    pub fn with_redelivery_gaps(mut self, gaps: Vec<synapse::time::SignedDuration>) -> Daemon {
         self.shared
             .mailbox
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_redelivery_gaps(gaps);
+            .set_redelivery_gaps(
+                gaps.into_iter()
+                    .map(|gap| {
+                        gap.min(synapse::time::SignedDuration::from_hours(
+                            24 * i64::from(MAX_DAYS),
+                        ))
+                    })
+                    .collect(),
+            );
         self
     }
 
@@ -975,9 +991,9 @@ impl Daemon {
         realert: std::time::Duration,
     ) -> Daemon {
         self.shared.stall_after =
-            chrono::Duration::from_std(after).unwrap_or(self.shared.stall_after);
+            synapse::time::SignedDuration::try_from(after).unwrap_or(self.shared.stall_after);
         self.shared.stall_realert =
-            chrono::Duration::from_std(realert).unwrap_or(self.shared.stall_realert);
+            synapse::time::SignedDuration::try_from(realert).unwrap_or(self.shared.stall_realert);
         self
     }
 
@@ -985,14 +1001,15 @@ impl Daemon {
     /// `serve`.
     #[must_use]
     pub fn with_role_ttl_days(mut self, days: u32) -> Daemon {
-        self.shared.role_ttl = chrono::Duration::days(i64::from(days.max(1)));
+        self.shared.role_ttl =
+            synapse::time::SignedDuration::from_hours(24 * i64::from(days.clamp(1, MAX_DAYS)));
         self
     }
 
     /// Replaces how recently a role must have been heard from to count as online (default 90 s).
     /// Tests shorten it; production keeps the default. Call after `open`, before `serve`.
     #[must_use]
-    pub fn with_online_window(mut self, window: chrono::Duration) -> Daemon {
+    pub fn with_online_window(mut self, window: synapse::time::SignedDuration) -> Daemon {
         self.shared.online_window = window;
         self
     }
@@ -1008,7 +1025,7 @@ impl Daemon {
     /// How long a `room_any` / `room_all` post waits for its acks before its sender is told it
     /// timed out (default 10 minutes). Call after `open`, before `serve`.
     #[must_use]
-    pub fn with_room_outcome_timeout(mut self, wait: chrono::Duration) -> Daemon {
+    pub fn with_room_outcome_timeout(mut self, wait: synapse::time::SignedDuration) -> Daemon {
         self.shared.room_outcome_timeout = wait;
         self
     }
@@ -1016,7 +1033,7 @@ impl Daemon {
     /// When the daemon opened its role table. Claims must be signed after this (M3), so clients
     /// read it from `/v1/health`.
     #[must_use]
-    pub fn started_at(&self) -> DateTime<Utc> {
+    pub fn started_at(&self) -> Timestamp {
         self.shared.started_at
     }
 
@@ -1058,10 +1075,10 @@ impl Daemon {
                 tick.tick().await; // the first tick is immediate
                 loop {
                     tick.tick().await;
-                    let now = Utc::now();
+                    let now = Timestamp::now();
                     // Presence lives in memory; copy what the table needs out before taking the
                     // mailbox lock, so the two locks are never held together.
-                    let seen: Vec<(String, DateTime<Utc>)> = shared
+                    let seen: Vec<(String, Timestamp)> = shared
                         .presence
                         .lock()
                         .map(|p| p.iter().map(|(id, p)| (id.clone(), p.last_seen)).collect())
@@ -1073,7 +1090,7 @@ impl Daemon {
                                 for role in retired {
                                     eprintln!(
                                         "synapsed: retired {role}: idle for more than {} days",
-                                        shared.role_ttl.num_days()
+                                        shared.role_ttl.as_hours() / 24
                                     );
                                 }
                             }
@@ -1210,7 +1227,7 @@ fn publish_latency(shared: &Shared) {
     let body = json!({
         "smoothed_ms": u64::try_from(smoothed.as_millis()).unwrap_or(u64::MAX),
         "deviation_ms": u64::try_from(latency.deviation().as_millis()).unwrap_or(u64::MAX),
-        "at": Utc::now().to_rfc3339(),
+        "at": Timestamp::now().to_rfc3339(),
     })
     .to_string();
     let temp = shared
@@ -1533,7 +1550,7 @@ fn authed(shared: &Shared, headers: &HeaderMap) -> Result<Session, ApiError> {
     // Superseded outranks expired: a holder that lost the role must be told so (409), not invited
     // to claim it back. Only a current-epoch session can be merely expired.
     locked(&shared.mailbox)?.check(&session.global_id, session.epoch)?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     if now - session.last_used > shared.session_ttl {
         // Not counted as a bearer failure and not an event: an idle session is not an attack.
         return Err(ApiError::new(
@@ -1614,7 +1631,7 @@ struct ClaimBody {
     audience: Option<String>,
     chain_pem: String,
     nonce_hex: String,
-    signed_at: DateTime<Utc>,
+    signed_at: Timestamp,
     signature_b64: String,
 }
 
@@ -1685,7 +1702,7 @@ fn claim_inner(
     }
     let (key_id, key) = (shared.account_key_id.clone(), shared.account_key);
     let lookup = move |kid: &str| (kid == key_id).then_some(key);
-    let grant = locked(&shared.mailbox)?.claim(&req, &lookup, &NoRevocations, Utc::now())?;
+    let grant = locked(&shared.mailbox)?.claim(&req, &lookup, &NoRevocations, Timestamp::now())?;
 
     // Board 388: a sub-agent first claimed with a parent in its chain is visible to that parent and
     // the account holder only. The leaf's direct issuer is chain[1]; a chain of one was issued by
@@ -1703,7 +1720,7 @@ fn claim_inner(
     // A role's very first claim (epoch 1) writes its default rights; a later claim never does, so an
     // account holder's revoke of one sticks. Not written on failure: the lane is deny-all, as before.
     if grant.epoch == 1 {
-        let now = Utc::now();
+        let now = Timestamp::now();
         for peer in &shared.default_peers {
             let peer = format!("{peer}@{}", shared.account);
             if let Err(e) = shared.access.add_default_pair(&grant.global_id, &peer, now) {
@@ -1741,7 +1758,7 @@ fn claim_inner(
                     .first()
                     .map(|c| c.subject_signing_key)
                     .unwrap_or_default(),
-                last_used: Utc::now(),
+                last_used: Timestamp::now(),
             },
         );
     }
@@ -1867,7 +1884,7 @@ async fn send(
         ));
     }
     if is_room {
-        let seen: HashMap<String, DateTime<Utc>> = locked(&shared.presence)?
+        let seen: HashMap<String, Timestamp> = locked(&shared.presence)?
             .iter()
             .map(|(id, p)| (id.clone(), p.last_seen))
             .collect();
@@ -1967,7 +1984,7 @@ async fn send(
             ));
         }
         let to = envelope.to.clone();
-        let outcome = mailbox.enqueue(envelope, Utc::now())?;
+        let outcome = mailbox.enqueue(envelope, Timestamp::now())?;
         (to, outcome)
     };
     if outcome == Enqueued::Queued {
@@ -1984,7 +2001,7 @@ async fn send(
     // Whether anyone is there to read it: the sender already passed the `send` (and so `see`) check
     // above, so this tells it nothing it could not see in `list`. Additive; `queued` stays true either way.
     {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let last_seen = locked(&shared.presence)?.get(&to).map(|p| p.last_seen);
         reply["recipient"] = json!({
             "online": last_seen.is_some_and(|at| now - at <= shared.online_window),
@@ -2007,7 +2024,7 @@ fn post_to_room(
     session: &Session,
     mailbox: &mut Mailbox<DaemonStore>,
     envelope: &Envelope,
-    seen: &HashMap<String, DateTime<Utc>>,
+    seen: &HashMap<String, Timestamp>,
     need: Option<room_outcome::Need>,
 ) -> Result<Option<Value>, ApiError> {
     let rooms = mailbox.rooms_snapshot();
@@ -2081,14 +2098,14 @@ fn post_to_room(
             format!("a room post is at most {} bytes", limits.max_body_bytes),
         ));
     }
-    room_rate_check(shared, &envelope.to, me, Utc::now())?;
+    room_rate_check(shared, &envelope.to, me, Timestamp::now())?;
     // One id per post and room, so a resend of the same client id dedupes per member.
     let copy_id = format!("{}#{}", envelope.message_id, envelope.to);
     if copy_id.len() > synapse::mailbox::MAX_ADDRESS_LEN {
         return Err(malformed("message_id"));
     }
     let roles = mailbox.roles_snapshot();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let (mut offline, mut retired, mut quiet) = (0u32, 0u32, 0u32);
     let mut copies = Vec::new();
     for member in room.members.keys().filter(|m| m.as_str() != me) {
@@ -2207,9 +2224,9 @@ fn room_rate_check(
     shared: &Shared,
     room: &str,
     sender: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ApiError> {
-    let window = chrono::Duration::seconds(60);
+    let window = synapse::time::SignedDuration::from_secs(60);
     let limits = shared.room_limits;
     let Ok(mut recent) = shared.room_rate.lock() else {
         return Ok(()); // a poisoned counter loses a count, never the post
@@ -2230,7 +2247,7 @@ fn room_rate_check(
         if queue.len() >= *limit {
             let wait = queue
                 .front()
-                .map_or(1, |at| (*at + window - now).num_seconds().max(1));
+                .map_or(1, |at| (*at + window - now).as_secs().max(1));
             return Err(ApiError {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 body: json!({
@@ -2317,13 +2334,10 @@ async fn fetch(
     let session = authed(&shared, &headers)?;
     let body: FetchBody = parse(&headers, &body)?;
     let max = body.max.unwrap_or(10).min(MAX_FETCH);
-    // Review M1: `Duration::seconds` panics on huge values; an absurd lease is a 400.
-    let lease = match body.lease_secs {
-        None => None,
-        Some(secs) => {
-            Some(chrono::Duration::try_seconds(secs).ok_or_else(|| malformed("lease_secs"))?)
-        }
-    };
+    // Review M1: an absurd lease is a 400 (the mailbox's range check), never a panic.
+    let lease = body
+        .lease_secs
+        .map(synapse::time::SignedDuration::from_secs);
     if body.exclude.len() > MAX_EXCLUDE || body.exclude.iter().any(|id| id.len() > MAX_EXCLUDE_ID) {
         return Err(malformed("exclude"));
     }
@@ -2332,11 +2346,11 @@ async fn fetch(
         session.epoch,
         max,
         lease,
-        Utc::now(),
+        Timestamp::now(),
         &body.exclude,
     )?;
     if !matches!(shared.fetch_log, FetchLog::Off) {
-        let leased_at = Utc::now();
+        let leased_at = Timestamp::now();
         for d in &deliveries {
             shared.fetch_log.write(&format!(
                 "fetch-lease role={} message_id={} attempts={} leased_at={} lease_until={}",
@@ -2376,7 +2390,7 @@ async fn fetch(
         .collect();
     drop(senders);
     if !messages.is_empty() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         count(&shared, &session.global_id, |c| c.last_fetch_at = Some(now));
     }
     if redelivered > 0 {
@@ -2405,7 +2419,7 @@ async fn ack(
         &session.global_id,
         session.epoch,
         &body.message_id,
-        Utc::now(),
+        Timestamp::now(),
     );
     let outcome = match result {
         Ok(outcome) => outcome,
@@ -2427,7 +2441,7 @@ async fn ack(
         Err(e) => return Err(e.into()),
     };
     if outcome == Acked::Removed {
-        let now = Utc::now();
+        let now = Timestamp::now();
         count(&shared, &session.global_id, |c| {
             c.acked += 1;
             c.last_ack_at = Some(now);
@@ -2470,7 +2484,7 @@ async fn nack(
     {
         return Err(malformed("reason"));
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let result =
         locked(&shared.mailbox)?.nack(&session.global_id, session.epoch, &body.message_id, now);
     let outcome = match result {
@@ -2698,7 +2712,7 @@ async fn list(
     let repo = query_param(&uri, "repo");
     let include_retired =
         query_param(&uri, "include_retired").is_some_and(|v| v == "true" || v == "1");
-    let now = Utc::now();
+    let now = Timestamp::now();
     // One lock hold, so every depth is counted against the epoch listed beside it.
     let (roles, depths) = {
         let mailbox = locked(&shared.mailbox)?;
@@ -2766,9 +2780,9 @@ struct RoleCounters {
     expired: u64,
     /// When a fetch last handed the role at least one message (the adapter received it). An empty
     /// poll does not move it.
-    last_fetch_at: Option<DateTime<Utc>>,
+    last_fetch_at: Option<Timestamp>,
     /// When the role last acked a message (an idempotent repeat does not move it).
-    last_ack_at: Option<DateTime<Utc>>,
+    last_ack_at: Option<Timestamp>,
     /// Messages for the role set aside as dead after their deliveries ran out without an ack.
     dead_lettered: u64,
     /// Messages the role declined with a nack.
@@ -2784,7 +2798,7 @@ struct RoleCounters {
 /// next claims. A message the daemon itself sent (an earlier notice) is set aside quietly, so
 /// there is never a notice about a notice.
 fn report_exhausted(shared: &Shared) {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let exhausted = match shared.mailbox.lock() {
         Ok(mut mailbox) => match mailbox.dead_exhausted(now) {
             Ok(list) => list,
@@ -2845,7 +2859,7 @@ fn report_exhausted(shared: &Shared) {
 }
 
 /// Mail a room post's outcome to its sender, once.
-fn send_room_outcomes(shared: &Shared, told: Option<room_outcome::Outcome>, now: DateTime<Utc>) {
+fn send_room_outcomes(shared: &Shared, told: Option<room_outcome::Outcome>, now: Timestamp) {
     let Some(told) = told else {
         return;
     };
@@ -2867,20 +2881,20 @@ fn send_room_outcomes(shared: &Shared, told: Option<room_outcome::Outcome>, now:
 }
 
 /// A short age: seconds under two minutes, minutes under two hours, else hours.
-fn age_text(age: chrono::Duration) -> String {
-    let age = age.max(chrono::Duration::zero());
-    if age < chrono::Duration::minutes(2) {
-        format!("{}s", age.num_seconds())
-    } else if age < chrono::Duration::hours(2) {
-        format!("{}m", age.num_minutes())
+fn age_text(age: synapse::time::SignedDuration) -> String {
+    let age = age.max(synapse::time::SignedDuration::ZERO);
+    if age < synapse::time::SignedDuration::from_mins(2) {
+        format!("{}s", age.as_secs())
+    } else if age < synapse::time::SignedDuration::from_hours(2) {
+        format!("{}m", age.as_mins())
     } else {
-        format!("{}h", age.num_hours())
+        format!("{}h", age.as_hours())
     }
 }
 
 /// One stalled role to announce: its id, each sender with how many of its messages wait, and the
 /// oldest arrival.
-type StalledRole = (String, Vec<(String, usize)>, DateTime<Utc>);
+type StalledRole = (String, Vec<(String, usize)>, Timestamp);
 
 /// Tell people when mail waits for a role that is not there (ROADMAP row 31, liveness part 2). A role
 /// is stalled when it is offline, has queued mail, and both its silence and its oldest waiting message
@@ -2888,12 +2902,12 @@ type StalledRole = (String, Vec<(String, usize)>, DateTime<Utc>);
 /// `stall_realert`: one `[STALLED] role=<r> waiting=<n> oldest=<age> online=false` to each sender
 /// of the waiting mail, and one digest to the alert roles. The daemon's own notices are not counted as
 /// waiting mail, so there is never a notice about a notice.
-fn stall_sweep(shared: &Shared, now: DateTime<Utc>) {
+fn stall_sweep(shared: &Shared, now: Timestamp) {
     // Before the daemon has been up for the online window every presence is empty.
     if now - shared.started_at < shared.online_window {
         return;
     }
-    let seen: HashMap<String, DateTime<Utc>> = match shared.presence.lock() {
+    let seen: HashMap<String, Timestamp> = match shared.presence.lock() {
         Ok(p) => p.iter().map(|(id, p)| (id.clone(), p.last_seen)).collect(),
         Err(_) => return,
     };
@@ -2928,7 +2942,7 @@ fn stall_sweep(shared: &Shared, now: DateTime<Utc>) {
         let Some(record) = roles.roles.get(role_id) else {
             continue;
         };
-        let senders: Vec<(&String, &(usize, DateTime<Utc>))> = senders
+        let senders: Vec<(&String, &(usize, Timestamp))> = senders
             .iter()
             .filter(|(from, _)| !daemon_senders.contains(*from))
             .collect();
@@ -3032,7 +3046,7 @@ fn room_copy(message_id: &str) -> Option<(&str, &str)> {
 }
 
 /// Send the one `[ROOM-UNACKED]` notice for each post whose copies stopped running out.
-fn flush_room_notices(shared: &Shared, notice_from: &str, now: DateTime<Utc>) {
+fn flush_room_notices(shared: &Shared, notice_from: &str, now: Timestamp) {
     let due: Vec<((String, String, String), u32)> = {
         let Ok(mut pending) = shared.room_unacked.lock() else {
             return;
@@ -3067,16 +3081,16 @@ fn flush_room_notices(shared: &Shared, notice_from: &str, now: DateTime<Utc>) {
 
 /// The `[UNACKED]` mail for `gone`'s sender, or `None` when `gone` was itself a notice from the
 /// daemon: a notice that goes unacked is set aside quietly, never reported, so there is no loop.
-fn unacked_notice(gone: &Exhausted, account: &str, now: DateTime<Utc>) -> Option<Envelope> {
+fn unacked_notice(gone: &Exhausted, account: &str, now: Timestamp) -> Option<Envelope> {
     let notice_from = format!("{NOTICE_SENDER}@{account}");
     if gone.from == notice_from {
         return None;
     }
-    let age = (now - gone.enqueued_at).max(chrono::Duration::zero());
-    let age = if age < chrono::Duration::minutes(2) {
-        format!("{}s", age.num_seconds())
+    let age = (now - gone.enqueued_at).max(synapse::time::SignedDuration::ZERO);
+    let age = if age < synapse::time::SignedDuration::from_mins(2) {
+        format!("{}s", age.as_secs())
     } else {
-        format!("{}m", age.num_minutes())
+        format!("{}m", age.as_mins())
     };
     let role = gone.to.split_once('@').map_or(gone.to.as_str(), |(r, _)| r);
     Some(Envelope {
@@ -3109,7 +3123,7 @@ fn count(shared: &Shared, role: &str, bump: impl FnOnce(&mut RoleCounters)) {
 
 #[derive(Serialize, Deserialize)]
 struct StatsFile {
-    since: DateTime<Utc>,
+    since: Timestamp,
     roles: HashMap<String, RoleCounters>,
 }
 
@@ -3117,8 +3131,8 @@ struct StatsFile {
 /// starts fresh from `now`; one that is there but unreadable does too, and says so on stderr.
 fn load_stats(
     home: &std::path::Path,
-    now: DateTime<Utc>,
-) -> (HashMap<String, RoleCounters>, DateTime<Utc>) {
+    now: Timestamp,
+) -> (HashMap<String, RoleCounters>, Timestamp) {
     let path = home.join(STATS_FILE);
     match std::fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str::<StatsFile>(&text) {
@@ -3245,10 +3259,7 @@ fn require_launcher(shared: &Shared, session: &Session) -> Result<(), ApiError> 
 /// Roles with mail waiting and no live session, as of `now`: queued mail, offline, the oldest
 /// pending message older than the grace, and the daemon up for at least the online window (before
 /// that, every presence is empty and every role would look offline).
-fn launch_candidates(
-    shared: &Shared,
-    now: DateTime<Utc>,
-) -> Result<Vec<launch::Candidate>, ApiError> {
+fn launch_candidates(shared: &Shared, now: Timestamp) -> Result<Vec<launch::Candidate>, ApiError> {
     if now - shared.started_at < shared.online_window {
         return Ok(Vec::new());
     }
@@ -3327,7 +3338,7 @@ async fn waiting(
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait);
     loop {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let candidates = launch_candidates(&shared, now)?;
         let signals = locked(&shared.launches)?.evaluate(&shared.launcher, &candidates, now);
         if !signals.is_empty() || tokio::time::Instant::now() >= deadline {
@@ -3384,7 +3395,7 @@ async fn launch_result(
         reason: body.reason,
     };
     locked(&shared.launches)?
-        .result(&shared.launcher, &global_id, answer, Utc::now())
+        .result(&shared.launcher, &global_id, answer, Timestamp::now())
         .map_err(|_| {
             ApiError::new(
                 StatusCode::CONFLICT,
@@ -3495,7 +3506,7 @@ fn set_role_retired(
         return Err(malformed("role"));
     }
     let global_id = format!("{}@{}", body.role, shared.account);
-    let found = locked(&shared.mailbox)?.set_role_retired(&global_id, retire, Utc::now())?;
+    let found = locked(&shared.mailbox)?.set_role_retired(&global_id, retire, Timestamp::now())?;
     if !found {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
@@ -3624,7 +3635,7 @@ async fn room_create(
     }
     room_allowed(&shared, &session, access::Action::CreateRoom, &object)?;
     let mut mailbox = locked(&shared.mailbox)?;
-    mailbox.create_room(&global_id, &session.global_id, Utc::now())?;
+    mailbox.create_room(&global_id, &session.global_id, Timestamp::now())?;
     if let Err(e) = shared
         .access
         .record_object_creator(&object, &session.global_id)
@@ -3783,7 +3794,7 @@ async fn room_join(
     let result = {
         let mut mailbox = locked(&shared.mailbox)?;
         mailbox
-            .join_room(&global_id, &session.global_id, Utc::now())
+            .join_room(&global_id, &session.global_id, Timestamp::now())
             .and_then(|can_send| {
                 if let Some(flag) = body.mention_only {
                     mailbox.set_room_mention_only(&global_id, &session.global_id, flag)?;
@@ -3887,7 +3898,7 @@ async fn room_members(
     };
     let room = rooms.rooms.get(&global_id).ok_or_else(unknown_room)?;
     let presence = locked(&shared.presence)?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let members: Vec<Value> = room
         .members
         .iter()
@@ -4018,7 +4029,7 @@ async fn grant_create(
     let expires_at = match body.expires_secs {
         None => None,
         Some(secs) if (1..=315_360_000).contains(&secs) => {
-            Some(Utc::now() + chrono::Duration::seconds(secs))
+            Some(Timestamp::now() + synapse::time::SignedDuration::from_secs(secs))
         }
         Some(_) => return Err(malformed("expires_secs")),
     };
@@ -4059,7 +4070,7 @@ async fn grant_create(
             ));
         }
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let grant = access::Grant {
         principal: body.principal.clone(),
         actions: body.actions.clone(),
@@ -4198,8 +4209,8 @@ fn list_entries(
     presence: &HashMap<String, Presence>,
     depths: Option<&BTreeMap<String, Depth>>,
     launches: &launch::Table,
-    online_window: chrono::Duration,
-    now: DateTime<Utc>,
+    online_window: synapse::time::SignedDuration,
+    now: Timestamp,
     include_retired: bool,
 ) -> Vec<Value> {
     roles
@@ -4243,7 +4254,7 @@ mod tests {
             to: "b@acct".into(),
             from: from.into(),
             message_id: "a@acct/m1".into(),
-            enqueued_at: Utc::now() - chrono::Duration::minutes(31),
+            enqueued_at: Timestamp::now() - synapse::time::SignedDuration::from_mins(31),
             attempts: 4,
             quiet: false,
             expired: false,
@@ -4254,7 +4265,7 @@ mod tests {
     /// none. Sabotage: dropping the `NOTICE_SENDER` check makes the second assertion fail.
     #[test]
     fn a_lost_message_is_reported_to_its_sender_and_a_lost_notice_is_not() {
-        let notice = unacked_notice(&gone("a@acct"), "acct", Utc::now()).expect("a notice");
+        let notice = unacked_notice(&gone("a@acct"), "acct", Timestamp::now()).expect("a notice");
         assert_eq!(
             (notice.to.as_str(), notice.from.as_str()),
             ("a@acct", "synapsed@acct")
@@ -4263,14 +4274,14 @@ mod tests {
             String::from_utf8(notice.body).unwrap(),
             "[UNACKED] to=b id=a@acct/m1 age=31m attempts=4"
         );
-        assert!(unacked_notice(&gone("synapsed@acct"), "acct", Utc::now()).is_none());
+        assert!(unacked_notice(&gone("synapsed@acct"), "acct", Timestamp::now()).is_none());
     }
 
     /// S-1: with depths, each entry carries them; without (the mailbox could not be read), every
     /// `pending` is `null` and presence is still served.
     #[test]
     fn list_entries_carry_pending_or_null() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = RolesState::default();
         for role in ["alpha@acct", "beta@acct"] {
             roles.roles.insert(
@@ -4343,7 +4354,7 @@ mod tests {
     /// L1: a retired role is left out of `list` unless asked for, and then carries `retired_at`.
     #[test]
     fn retired_roles_are_hidden_unless_asked() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = RolesState::default();
         for (role, retired_at) in [("alpha@acct", None), ("gone@acct", Some(now))] {
             roles.roles.insert(
@@ -4385,8 +4396,8 @@ mod tests {
         let row = |l: &LimiterConfig| {
             (
                 l.free_failures,
-                l.base_delay.num_milliseconds(),
-                l.max_delay.num_milliseconds(),
+                l.base_delay.as_millis(),
+                l.max_delay.as_millis(),
                 l.max_keys,
                 l.lockout_after,
             )
@@ -4404,7 +4415,8 @@ mod tests {
     fn mailbox_state_reads_the_lock_without_waiting() {
         use synapse::mailbox::MemoryStore;
         let mailbox = Mutex::new(
-            Mailbox::open_volatile(MemoryStore::new(), MailConfig::default(), Utc::now()).unwrap(),
+            Mailbox::open_volatile(MemoryStore::new(), MailConfig::default(), Timestamp::now())
+                .unwrap(),
         );
         assert_eq!(mailbox_state(&mailbox), "ok");
         {

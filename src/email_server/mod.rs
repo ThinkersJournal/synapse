@@ -259,11 +259,11 @@ impl SynapseEmailServer {
 mod tests {
     use super::*;
     use crate::security_events::LimiterConfig;
-    use chrono::{Duration, TimeZone, Utc};
+    use crate::time::{SignedDuration, Timestamp};
     use std::net::{IpAddr, Ipv4Addr};
 
-    fn t0() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        "2026-10-07T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn pair() -> SynapseEmailServer {
@@ -286,7 +286,7 @@ mod tests {
     }
 
     /// One failed login on each server, alternating SMTP `AUTH` and IMAP `LOGIN`.
-    fn fail_alternately(server: &SynapseEmailServer, failures: u32, now: chrono::DateTime<Utc>) {
+    fn fail_alternately(server: &SynapseEmailServer, failures: u32, now: Timestamp) {
         for i in 0..failures {
             let (security, surface) = if i % 2 == 0 {
                 (server.smtp_server.security(), "smtp_auth")
@@ -300,11 +300,7 @@ mod tests {
         }
     }
 
-    fn refused_on_both(
-        server: &SynapseEmailServer,
-        user: &str,
-        now: chrono::DateTime<Utc>,
-    ) -> bool {
+    fn refused_on_both(server: &SynapseEmailServer, user: &str, now: Timestamp) -> bool {
         let smtp = server.smtp_server.security();
         let imap = server.imap_server.security();
         smtp.begin_login("smtp_auth", user, "10.0.0.1", now)
@@ -314,11 +310,7 @@ mod tests {
                 .is_none()
     }
 
-    fn accepted_on_both(
-        server: &SynapseEmailServer,
-        user: &str,
-        now: chrono::DateTime<Utc>,
-    ) -> bool {
+    fn accepted_on_both(server: &SynapseEmailServer, user: &str, now: Timestamp) -> bool {
         // Each attempt drops at once, which releases its slot without recording a failure.
         let smtp = server.smtp_server.security();
         let imap = server.imap_server.security();
@@ -353,11 +345,11 @@ mod tests {
     fn new_login_limits_keep_the_budget_shared() {
         let limiter = LimiterConfig {
             free_failures: 1,
-            window: Duration::minutes(15),
-            base_delay: Duration::milliseconds(1),
-            max_delay: Duration::milliseconds(5),
+            window: SignedDuration::from_mins(15),
+            base_delay: SignedDuration::from_millis(1),
+            max_delay: SignedDuration::from_millis(5),
             lockout_after: 2,
-            lockout: Duration::minutes(15),
+            lockout: SignedDuration::from_mins(15),
             max_keys: 100,
         };
         let server = pair().with_login_limits(security::LoginLimits {
@@ -366,7 +358,7 @@ mod tests {
                 lockout_after: 1_000,
                 ..limiter
             },
-            event_interval: Duration::zero(),
+            event_interval: SignedDuration::ZERO,
         });
         let now = t0();
         fail_alternately(&server, 1, now);

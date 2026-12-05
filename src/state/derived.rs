@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Blocker, Condition, FactSpec, Op, Record, State};
@@ -39,11 +39,11 @@ pub struct FactObservation {
     /// The last successful look: `Some(value)`, or `None` for "looked, found nothing".
     pub observed: Option<String>,
     /// When `observed` was taken; `None` if no look has ever succeeded.
-    pub observed_at: Option<DateTime<Utc>>,
+    pub observed_at: Option<Timestamp>,
     pub observed_by: Option<String>,
     /// The latest failed look.
     pub error: Option<String>,
-    pub error_at: Option<DateTime<Utc>>,
+    pub error_at: Option<Timestamp>,
 }
 
 impl FactObservation {
@@ -52,7 +52,7 @@ impl FactObservation {
         previous: Option<FactObservation>,
         report: &FactReport,
         by: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> FactObservation {
         let mut fact = previous.unwrap_or(FactObservation {
             fact: report.fact.clone(),
@@ -98,21 +98,21 @@ impl FactObservation {
 /// How old a fact may be before a condition on it is called stale: a default, and per kind.
 #[derive(Clone, Debug)]
 pub struct Staleness {
-    pub default: Duration,
-    pub per_kind: BTreeMap<String, Duration>,
+    pub default: SignedDuration,
+    pub per_kind: BTreeMap<String, SignedDuration>,
 }
 
 impl Default for Staleness {
     fn default() -> Self {
         Staleness {
-            default: Duration::hours(6),
+            default: SignedDuration::from_hours(6),
             per_kind: BTreeMap::new(),
         }
     }
 }
 
 impl Staleness {
-    fn limit(&self, kind: &str) -> Duration {
+    fn limit(&self, kind: &str) -> SignedDuration {
         self.per_kind.get(kind).copied().unwrap_or(self.default)
     }
 }
@@ -124,7 +124,7 @@ pub struct ConditionView {
     pub op: Op,
     pub value: String,
     pub observed: Option<String>,
-    pub observed_at: Option<DateTime<Utc>>,
+    pub observed_at: Option<Timestamp>,
     pub observed_by: Option<String>,
     pub error: Option<String>,
     /// `None`: unknown (never observed, or the newest look failed).
@@ -150,7 +150,7 @@ pub struct Derived {
     pub blocked_on: Vec<BlockerView>,
     /// The OLDEST observation among all its conditions, and who made it. `None`: nothing to verify,
     /// or some condition has never been observed.
-    pub last_verified: Option<DateTime<Utc>>,
+    pub last_verified: Option<Timestamp>,
     pub last_verified_by: Option<String>,
     /// Some condition is unobserved or past its limit. A record with no conditions is not stale.
     pub stale: bool,
@@ -215,7 +215,7 @@ fn satisfied(condition: &Condition, observation: Option<&FactObservation>) -> Op
 fn condition_view(
     condition: &Condition,
     observation: Option<&FactObservation>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     staleness: &Staleness,
 ) -> ConditionView {
     let stale = match observation.and_then(|o| o.observed_at) {
@@ -241,7 +241,7 @@ pub fn derive(
     record: &Record,
     fact: &dyn Fn(&FactSpec) -> Option<FactObservation>,
     state_of: &dyn Fn(&str) -> Option<State>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     staleness: &Staleness,
 ) -> Derived {
     let verify: Vec<ConditionView> = record
@@ -269,7 +269,7 @@ pub fn derive(
         })
         .collect();
 
-    let mut observed: Vec<(DateTime<Utc>, Option<String>)> = Vec::new();
+    let mut observed: Vec<(Timestamp, Option<String>)> = Vec::new();
     let mut unobserved = false;
     for c in verify
         .iter()

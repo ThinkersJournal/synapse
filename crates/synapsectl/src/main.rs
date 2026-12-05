@@ -495,7 +495,7 @@ fn state_command(home: &std::path::Path, command: StateCommand) -> Result<(), Ma
                         "the daemon sent a record this build cannot read: {e}"
                     ))
                 })?;
-            let now = chrono::Utc::now();
+            let now = synapse::time::Timestamp::now();
             let mut out = std::io::stdout().lock();
             if format == "json" {
                 writeln!(out, "{}", synapse::state::render_json(&views, now))?;
@@ -716,7 +716,12 @@ fn trust_command(home: &std::path::Path, command: TrustCommand) -> Result<(), Ma
             confirm_key_id,
         } => {
             let key = unhex32(&public_key, "--public-key")?;
-            match book.pin(&label, key, &confirm_key_id, chrono::Utc::now()) {
+            match book.pin(
+                &label,
+                key,
+                &confirm_key_id,
+                synapse::time::Timestamp::now(),
+            ) {
                 Ok(pinned) => println!("{}", serde_json::to_string(&pinned).map_err(json_err)?),
                 Err(synapse::keystore::trust_book::PinError::Store(e)) => return Err(e.into()),
                 Err(refused) => return Err(MailError::Usage(refused.to_string())),
@@ -1207,8 +1212,8 @@ fn run(cli: Cli) -> Result<(), MailError> {
             let pem = Keystore::open(&home)?.issue_role_certificate(
                 &role,
                 keys,
-                chrono::Utc::now(),
-                chrono::Duration::days(days),
+                synapse::time::Timestamp::now(),
+                days_long(days),
             )?;
             std::io::stdout().write_all(pem.as_bytes())?;
         }
@@ -1230,8 +1235,8 @@ fn run(cli: Cli) -> Result<(), MailError> {
                 &label,
                 keys,
                 &permissions,
-                chrono::Utc::now(),
-                chrono::Duration::days(days),
+                synapse::time::Timestamp::now(),
+                days_long(days),
             )?;
             std::io::stdout().write_all(pem.as_bytes())?;
         }
@@ -1245,15 +1250,15 @@ fn run(cli: Cli) -> Result<(), MailError> {
             let text = std::fs::read_to_string(&roles_file)?;
             let roles = parse_roles_file(&text).map_err(MailError::Usage)?;
             let store = Keystore::open(&home)?;
-            let now = chrono::Utc::now();
+            let now = synapse::time::Timestamp::now();
             let mut refused = 0usize;
             for role in &roles {
                 let status = store.provision_role(
                     &lane_home_root.join(role),
                     role,
                     now,
-                    chrono::Duration::days(days),
-                    chrono::Duration::days(renew_below_days),
+                    days_long(days),
+                    days_long(renew_below_days),
                     apply,
                 );
                 match status {
@@ -1301,7 +1306,7 @@ fn run(cli: Cli) -> Result<(), MailError> {
             {
                 // A role-only home: no account key to show, nothing created, nothing renewed.
                 let store = Keystore::open_role_only(&home)?;
-                print_identity(&store.role(role, chrono::Utc::now())?);
+                print_identity(&store.role(role, synapse::time::Timestamp::now())?);
                 return Ok(());
             }
 
@@ -1313,9 +1318,9 @@ fn run(cli: Cli) -> Result<(), MailError> {
                 // `store.role` makes or renews the role's keys and certificate; what is printed is
                 // then read back through the public view, so no value that passed through the
                 // account-key-holding store reaches the print.
-                store.role(&role, chrono::Utc::now())?;
+                store.role(&role, synapse::time::Timestamp::now())?;
                 let view = Keystore::open_public_view(&home)?;
-                print_identity(&view.role(&role, chrono::Utc::now())?);
+                print_identity(&view.role(&role, synapse::time::Timestamp::now())?);
             }
         }
         Command::State(command) => state_command(&home, command)?,
@@ -1865,5 +1870,19 @@ mod tests {
             list_path(None, Some("r"), true),
             "/v1/list?repo=r&include_retired=true"
         );
+    }
+}
+
+/// `days` as a duration, saturating: an absurd count stays absurd (and is refused), never wraps.
+fn days_long(days: i64) -> synapse::time::SignedDuration {
+    synapse::time::SignedDuration::from_secs(days.saturating_mul(86_400))
+}
+
+#[cfg(test)]
+mod days_long_tests {
+    #[test]
+    fn a_huge_day_count_does_not_wrap() {
+        assert!(super::days_long(768_614_336_404_564_651).as_secs() > 86_400 * 30);
+        assert_eq!(super::days_long(30).as_secs(), 86_400 * 30);
     }
 }

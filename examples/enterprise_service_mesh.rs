@@ -160,7 +160,7 @@ fn create_enterprise_metadata(operation: &str) -> HashMap<String, String> {
     let mut metadata = HashMap::new();
 
     metadata.insert("operation".to_string(), operation.to_string());
-    let timestamp = { chrono::Utc::now().to_rfc3339() };
+    let timestamp = { synapse::time::Timestamp::now().to_rfc3339() };
     metadata.insert("timestamp".to_string(), timestamp);
     metadata.insert("service_mesh".to_string(), "enterprise".to_string());
     metadata.insert(

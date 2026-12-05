@@ -9,11 +9,11 @@ use std::fmt;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DateTimeWrapper(pub chrono::DateTime<chrono::Utc>);
+pub struct DateTimeWrapper(pub crate::time::Timestamp);
 
 impl Default for DateTimeWrapper {
     fn default() -> Self {
-        DateTimeWrapper(chrono::Utc::now())
+        DateTimeWrapper(crate::time::Timestamp::now())
     }
 }
 
@@ -27,11 +27,11 @@ impl fmt::Display for UuidWrapper {
 }
 
 impl DateTimeWrapper {
-    pub fn new(dt: chrono::DateTime<chrono::Utc>) -> Self {
+    pub fn new(dt: crate::time::Timestamp) -> Self {
         DateTimeWrapper(dt)
     }
 
-    pub fn into_inner(self) -> chrono::DateTime<chrono::Utc> {
+    pub fn into_inner(self) -> crate::time::Timestamp {
         self.0
     }
 }

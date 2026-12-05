@@ -8,17 +8,17 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use synapse::certificate::{Permission, chain_to_pem};
 use synapse::keystore::Keystore;
 use synapse::roles::sign_claim_for;
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig, SECURITY_EVENTS_FILE};
 
 struct Running {
     addr: SocketAddr,
     home: tempfile::TempDir,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
 }
@@ -83,8 +83,9 @@ fn instance_id(d: &Running) -> String {
 
 async fn claim(d: &Running, role: &str) -> String {
     let store = Keystore::open(d.home.path()).unwrap();
-    let identity = store.role(role, Utc::now()).unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let identity = store.role(role, Timestamp::now()).unwrap();
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let req = sign_claim_for(&identity, &instance_id(d), nonce, signed_at).unwrap();
     let body = json!({
@@ -482,11 +483,11 @@ fn sig_for(
     expected: u64,
     body_hash: &str,
     nonce: &str,
-    signed_at: DateTime<Utc>,
+    signed_at: Timestamp,
 ) -> Value {
     let identity = Keystore::open(d.home.path())
         .unwrap()
-        .role(role, Utc::now())
+        .role(role, Timestamp::now())
         .unwrap();
     let text = synapse::state::signing_text(&synapse::state::SignedWrite {
         signer: &identity.global_id,
@@ -511,8 +512,8 @@ fn create_hash(record: &Value) -> String {
     synapse::state::body_hash(&typed)
 }
 
-fn now_after_start(d: &Running) -> DateTime<Utc> {
-    Utc::now().max(d.started_at + chrono::Duration::seconds(1))
+fn now_after_start(d: &Running) -> Timestamp {
+    Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1))
 }
 
 /// A fresh random nonce, 32 hex characters, as a client makes one.
@@ -638,7 +639,7 @@ async fn a_signature_that_is_not_the_sessions_own_is_refused_and_an_event() {
 
     // Signed too long ago.
     let mut body = record.clone();
-    let old = Utc::now() - chrono::Duration::seconds(600);
+    let old = Timestamp::now() - synapse::time::SignedDuration::from_secs(600);
     body["sig"] = sig_for(&d, "alpha", &inst, "create", "-", 0, &hash, &nonce_a, old);
     assert_eq!(
         call(&d, Some(&a), "/v1/state/create", Some(body)).await.0,

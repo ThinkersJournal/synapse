@@ -5,11 +5,11 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::Duration;
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{
     Enqueued, Lease, MailConfig, MailError, MailStore, Mailbox, RedbStore, Stored,
 };
+use synapse::time::SignedDuration;
 
 /// A fresh, never-reused store path in its own directory (the directory is left behind in the
 /// temp dir on purpose: a store must outlive the factory closure that the suite calls).
@@ -91,7 +91,7 @@ fn a_reopen_keeps_queue_acks_and_epochs() {
         let mut mb = Mailbox::open(
             RedbStore::open(&path).unwrap(),
             MailConfig::default(),
-            suite::t0() - Duration::seconds(1),
+            suite::t0() - SignedDuration::from_secs(1),
         )
         .unwrap();
         let epoch = ids.claim(&mut mb, "lane", suite::t0());
@@ -104,17 +104,17 @@ fn a_reopen_keeps_queue_acks_and_epochs() {
         epoch
     }; // dropped: the database file is closed
 
-    let later = suite::t0() + Duration::minutes(5);
+    let later = suite::t0() + SignedDuration::from_mins(5);
     let mut mb = Mailbox::open(
         RedbStore::open(&path).unwrap(),
         MailConfig::default(),
         later,
     )
     .expect("reopen");
-    let next = ids.claim(&mut mb, "lane", later + Duration::seconds(1));
+    let next = ids.claim(&mut mb, "lane", later + SignedDuration::from_secs(1));
     assert_eq!(next, first + 1, "epochs continue across a reopen");
     let got = mb
-        .fetch(LANE, next, 10, None, later + Duration::seconds(1))
+        .fetch(LANE, next, 10, None, later + SignedDuration::from_secs(1))
         .unwrap();
     assert_eq!(
         got.iter()
@@ -203,7 +203,7 @@ fn a_lease_update_does_not_rewrite_the_body() {
     let after_insert = store.body_writes();
     s.lease = Some(Lease {
         epoch: 1,
-        until: suite::t0() + Duration::seconds(60),
+        until: suite::t0() + SignedDuration::from_secs(60),
     });
     s.attempts = 1;
     store
@@ -388,12 +388,24 @@ fn fetch_loads_only_the_bodies_it_hands_out() {
     }
     // Lease the first four (a long lease, so they stay leased).
     let held = mb
-        .fetch(LANE, epoch, 4, Some(Duration::seconds(60)), suite::t0())
+        .fetch(
+            LANE,
+            epoch,
+            4,
+            Some(SignedDuration::from_secs(60)),
+            suite::t0(),
+        )
         .unwrap();
     assert_eq!(held.len(), 4);
     let before = mb.store().body_reads();
     let got = mb
-        .fetch(LANE, epoch, 1, Some(Duration::seconds(60)), suite::t0())
+        .fetch(
+            LANE,
+            epoch,
+            1,
+            Some(SignedDuration::from_secs(60)),
+            suite::t0(),
+        )
         .unwrap();
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].envelope.message_id, "m4");
@@ -434,14 +446,26 @@ fn fetch_stops_at_max_before_reading_a_malformed_row_after_it() {
     let mut mb = suite::open(RedbStore::open(&path).unwrap());
     let epoch = ids.claim(&mut mb, "lane", suite::t0());
     let got = mb
-        .fetch(LANE, epoch, 2, Some(Duration::seconds(60)), suite::t0())
+        .fetch(
+            LANE,
+            epoch,
+            2,
+            Some(SignedDuration::from_secs(60)),
+            suite::t0(),
+        )
         .expect("fetch found two free messages before the bad row");
     let got: Vec<&str> = got.iter().map(|d| d.envelope.message_id.as_str()).collect();
     assert_eq!(got, ["m0", "m1"]);
     // Control: asking for more than exist does reach the bad row, so the row really is malformed.
     assert!(
-        mb.fetch(LANE, epoch, 10, Some(Duration::seconds(60)), suite::t0())
-            .is_err(),
+        mb.fetch(
+            LANE,
+            epoch,
+            10,
+            Some(SignedDuration::from_secs(60)),
+            suite::t0()
+        )
+        .is_err(),
         "the injected row should be undecodable"
     );
 }

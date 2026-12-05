@@ -29,7 +29,14 @@ pub fn record(
     source: Option<&str>,
     detail: &str,
 ) {
-    let event = SecurityEvent::new(chrono::Utc::now(), kind, surface, subject, source, detail);
+    let event = SecurityEvent::new(
+        synapse::time::Timestamp::now(),
+        kind,
+        surface,
+        subject,
+        source,
+        detail,
+    );
     let mut sinks: Vec<Arc<dyn SecuritySink>> = vec![Arc::new(StderrSink)];
     if let Some(home) = home.filter(|h| only_the_owner_writes(h)) {
         match FileSink::open(home.join(EVENTS_FILE), EVENTS_MAX_BYTES) {

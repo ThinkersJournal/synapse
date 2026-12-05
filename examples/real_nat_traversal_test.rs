@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-use chrono::Utc;
 use std::collections::HashMap;
+use synapse::time::Timestamp;
 use synapse::transport::abstraction::{Transport, TransportTarget};
 use synapse::transport::nat_traversal::NatTraversalTransport;
 use synapse::types::{DateTimeWrapper, SecureMessage, SecurityLevel, UuidWrapper};
@@ -123,7 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         from_global_id: "test_sender".to_string(),
         encrypted_content: b"Hello, NAT traversal world!".to_vec(),
         sender_proof: synapse::sender_auth::SenderProof::unsigned(),
-        timestamp: DateTimeWrapper::new(Utc::now()),
+        timestamp: DateTimeWrapper::new(Timestamp::now()),
         security_level: SecurityLevel::Public,
         routing_path: Vec::new(),
         metadata: {

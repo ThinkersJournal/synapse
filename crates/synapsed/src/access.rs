@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use synapse::time::Timestamp;
 
 /// The file in the daemon home.
 pub const ACCESS_FILE: &str = "access.json";
@@ -129,7 +129,7 @@ pub trait Authorizer: Send + Sync {
 pub const CACHE_TTL_SECS: i64 = 60;
 
 /// What a [`Cached`] remembers: the decision for (principal, action, object) and when it was made.
-type CacheEntries = std::collections::HashMap<(String, Action, String), (Decision, DateTime<Utc>)>;
+type CacheEntries = std::collections::HashMap<(String, Action, String), (Decision, Timestamp)>;
 
 /// A cache in front of a source of decisions (docs/ACCESS_CONTROL_DESIGN.md 3.6): a `Cached`
 /// decision is reused for at most [`CACHE_TTL_SECS`], so a revoke takes effect within a minute; a
@@ -138,17 +138,17 @@ type CacheEntries = std::collections::HashMap<(String, Action, String), (Decisio
 /// ends and then `Deny`. Unreachability never widens access.
 pub struct Cached<A: Authorizer> {
     inner: A,
-    clock: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    clock: Box<dyn Fn() -> Timestamp + Send + Sync>,
     entries: Mutex<CacheEntries>,
 }
 
 impl<A: Authorizer> Cached<A> {
     pub fn new(inner: A) -> Self {
-        Self::with_clock(inner, Box::new(Utc::now))
+        Self::with_clock(inner, Box::new(Timestamp::now))
     }
 
     /// A cache on a clock of the caller's (tests advance it instead of sleeping).
-    pub fn with_clock(inner: A, clock: Box<dyn Fn() -> DateTime<Utc> + Send + Sync>) -> Self {
+    pub fn with_clock(inner: A, clock: Box<dyn Fn() -> Timestamp + Send + Sync>) -> Self {
         Cached {
             inner,
             clock,
@@ -184,7 +184,8 @@ impl<A: Authorizer> Authorizer for Cached<A> {
             object.to_string(),
         );
         let live = freshness == Freshness::Live || action.sensitive();
-        let fresh = |at: DateTime<Utc>| now - at < chrono::Duration::seconds(CACHE_TTL_SECS);
+        let fresh =
+            |at: Timestamp| now - at < synapse::time::SignedDuration::from_secs(CACHE_TTL_SECS);
         let Ok(mut entries) = self.entries.lock() else {
             return Ok(Decision::Deny);
         };
@@ -241,9 +242,9 @@ pub struct Grant {
     #[serde(default)]
     pub owner_edit: bool,
     #[serde(default)]
-    pub issued_at: Option<DateTime<Utc>>,
+    pub issued_at: Option<Timestamp>,
     #[serde(default)]
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// The issuer asked that decisions resting on this grant be checked live (3.6). The in-memory
     /// engine is always live; the engine behind the trait later honours it.
     #[serde(default)]
@@ -278,7 +279,7 @@ impl Grant {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AccessState {
     /// When the one-time upgrade ran.
-    pub migrated_at: Option<DateTime<Utc>>,
+    pub migrated_at: Option<Timestamp>,
     pub grants: Vec<Grant>,
     /// Object (`agent:role@acct`) -> the global id of the role whose certificate issued the
     /// sub-agent's, recorded at its first claim.
@@ -288,7 +289,7 @@ pub struct AccessState {
 
 impl AccessState {
     fn decide(&self, principal: Principal<'_>, action: Action, object: &str) -> Decision {
-        self.decide_at(principal, action, object, Utc::now(), 0)
+        self.decide_at(principal, action, object, Timestamp::now(), 0)
     }
 
     /// Does a grant still authorise `action` on `object` for its holder? It must not have
@@ -299,7 +300,7 @@ impl AccessState {
         g: &Grant,
         action: Action,
         object: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         depth: u8,
     ) -> bool {
         if g.expires_at.is_some_and(|e| e <= now) {
@@ -334,7 +335,7 @@ impl AccessState {
         principal: &str,
         action: Action,
         object: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         depth: u8,
     ) -> bool {
         self.grants.iter().any(|g| {
@@ -347,7 +348,7 @@ impl AccessState {
         principal: Principal<'_>,
         action: Action,
         object: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         depth: u8,
     ) -> Decision {
         // Fail closed on any object kind but an agent or a room.
@@ -412,11 +413,7 @@ impl Access {
     /// `existing_roles` (the roles in the table now) over exactly those roles. It never runs twice:
     /// the file's existence is the record. A file that cannot be read stops the start; guessing
     /// would either lock everyone out or open everything.
-    pub fn open(
-        home: &Path,
-        existing_roles: &[String],
-        now: DateTime<Utc>,
-    ) -> Result<Access, String> {
+    pub fn open(home: &Path, existing_roles: &[String], now: Timestamp) -> Result<Access, String> {
         let path = home.join(ACCESS_FILE);
         match std::fs::read_to_string(&path) {
             Ok(text) => {
@@ -509,12 +506,7 @@ impl Access {
     /// A new lane's default rights (`access.default_peers`): `role` and `peer` may each see and
     /// message the other. Written by the daemon at the role's first claim, tagged `provisioned`,
     /// in one write; a failed write leaves nothing added. A role is never paired with itself.
-    pub fn add_default_pair(
-        &self,
-        role: &str,
-        peer: &str,
-        now: DateTime<Utc>,
-    ) -> Result<(), String> {
+    pub fn add_default_pair(&self, role: &str, peer: &str, now: Timestamp) -> Result<(), String> {
         if role == peer {
             return Ok(());
         }
@@ -676,15 +668,15 @@ mod tests {
         }
     }
 
-    struct Clock(Arc<Mutex<DateTime<Utc>>>);
+    struct Clock(Arc<Mutex<Timestamp>>);
     impl Clock {
         fn new() -> Clock {
-            Clock(Arc::new(Mutex::new(Utc::now())))
+            Clock(Arc::new(Mutex::new(Timestamp::now())))
         }
         fn advance(&self, secs: i64) {
-            *self.0.lock().unwrap() += chrono::Duration::seconds(secs);
+            *self.0.lock().unwrap() += synapse::time::SignedDuration::from_secs(secs);
         }
-        fn reader(&self) -> Box<dyn Fn() -> DateTime<Utc> + Send + Sync> {
+        fn reader(&self) -> Box<dyn Fn() -> Timestamp + Send + Sync> {
             let at = self.0.clone();
             Box::new(move || *at.lock().unwrap())
         }
@@ -891,10 +883,10 @@ mod tests {
     #[test]
     fn an_expired_grant_grants_nothing() {
         let mut g = grant("ann@acct", Action::See, THEM, None);
-        g.expires_at = Some(Utc::now() - chrono::Duration::seconds(1));
+        g.expires_at = Some(Timestamp::now() - synapse::time::SignedDuration::from_secs(1));
         assert!(!can(&state(vec![g]), "ann@acct", Action::See, THEM));
         let mut g = grant("ann@acct", Action::See, THEM, None);
-        g.expires_at = Some(Utc::now() + chrono::Duration::seconds(60));
+        g.expires_at = Some(Timestamp::now() + synapse::time::SignedDuration::from_secs(60));
         assert!(
             can(&state(vec![g]), "ann@acct", Action::See, THEM),
             "the control: not yet expired"

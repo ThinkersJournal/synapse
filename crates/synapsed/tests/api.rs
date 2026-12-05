@@ -12,18 +12,18 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use synapse::certificate::chain_to_pem;
 use synapse::keystore::Keystore;
 use synapse::roles::{sign_claim, sign_claim_for};
 use synapse::security_events::LimiterConfig;
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig, DaemonError, Pause, SECURITY_EVENTS_FILE, SecurityConfig};
 
 struct Running {
     addr: SocketAddr,
     home: tempfile::TempDir,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
 }
@@ -75,14 +75,14 @@ async fn start_daemon(security: Option<SecurityConfig>, pause: Option<Pause>) ->
 }
 
 /// A daemon whose sessions expire after `ttl` of disuse.
-async fn start_with_session_ttl(ttl: chrono::Duration) -> Running {
+async fn start_with_session_ttl(ttl: synapse::time::SignedDuration) -> Running {
     start_daemon_with(None, None, Some(ttl)).await
 }
 
 async fn start_daemon_with(
     security: Option<SecurityConfig>,
     pause: Option<Pause>,
-    session_ttl: Option<chrono::Duration>,
+    session_ttl: Option<synapse::time::SignedDuration>,
 ) -> Running {
     let home = tempfile::tempdir().unwrap();
     Keystore::init_account(home.path(), "acct").expect("init account");
@@ -147,8 +147,9 @@ fn claim_body_with(d: &Running, role: &str, nonce: [u8; 16]) -> Value {
     let store = Keystore::open(d.home.path()).unwrap();
     // The certificate is issued at the real time; only the claim is signed after the daemon's
     // start (a certificate issued in the daemon's future would be "not yet valid").
-    let identity = store.role(role, Utc::now()).unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let identity = store.role(role, Timestamp::now()).unwrap();
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let req = sign_claim_for(&identity, &instance_id(d), nonce, signed_at).unwrap();
     json!({
         "audience": req.audience,
@@ -206,7 +207,7 @@ async fn post(d: &Running, path: &str, token: Option<&str>, body: Value) -> (u16
 /// happened and does not re-claim blindly), and a fresh claim works.
 #[tokio::test]
 async fn an_idle_session_expires_and_use_slides_the_window() {
-    let d = start_with_session_ttl(chrono::Duration::milliseconds(800)).await;
+    let d = start_with_session_ttl(synapse::time::SignedDuration::from_millis(800)).await;
     let (token, epoch) = claim(&d, "alpha").await;
 
     // Used every 400 ms for two seconds, well past the 800 ms window: it never expires.
@@ -769,8 +770,9 @@ async fn list_shows_claimed_roles_with_presence() {
 async fn a_claim_for_another_daemon_or_no_daemon_is_refused() {
     let d = start().await;
     let store = Keystore::open(d.home.path()).unwrap();
-    let identity = store.role("alpha", Utc::now()).unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let identity = store.role("alpha", Timestamp::now()).unwrap();
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     for req in [
         sign_claim_for(
             &identity,
@@ -1094,11 +1096,11 @@ async fn a_full_mailbox_is_413_mailbox_full() {
 fn limiter(free: u32, base_ms: i64, max_ms: i64) -> LimiterConfig {
     LimiterConfig {
         free_failures: free,
-        window: chrono::Duration::minutes(5),
-        base_delay: chrono::Duration::milliseconds(base_ms),
-        max_delay: chrono::Duration::milliseconds(max_ms),
+        window: synapse::time::SignedDuration::from_mins(5),
+        base_delay: synapse::time::SignedDuration::from_millis(base_ms),
+        max_delay: synapse::time::SignedDuration::from_millis(max_ms),
         lockout_after: u32::MAX,
-        lockout: chrono::Duration::zero(),
+        lockout: synapse::time::SignedDuration::ZERO,
         max_keys: 100,
     }
 }

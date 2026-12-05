@@ -5,7 +5,7 @@
 //! all three. See `docs/superpowers/specs/2026-09-17-replay-suppression-design.md`.
 
 use crate::sender_auth::{ContradictedReason, SenderVerdict, UnverifiableReason};
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 
 /// Whether a message's signed timestamp could be checked, and what it said.
@@ -50,18 +50,18 @@ pub enum Decision {
 
 #[derive(Debug, Clone)]
 pub struct ReplayConfig {
-    pub past: Duration,
-    pub ahead: Duration,
-    pub retention: Duration,
+    pub past: SignedDuration,
+    pub ahead: SignedDuration,
+    pub retention: SignedDuration,
     pub capacity: usize,
 }
 
 impl Default for ReplayConfig {
     fn default() -> Self {
         Self {
-            past: Duration::minutes(5),
-            ahead: Duration::minutes(1),
-            retention: Duration::minutes(6),
+            past: SignedDuration::from_mins(5),
+            ahead: SignedDuration::from_mins(1),
+            retention: SignedDuration::from_mins(6),
             capacity: 100_000,
         }
     }
@@ -74,7 +74,7 @@ impl ReplayConfig {
         if self.capacity == 0 {
             return Err("the replay record's capacity must be at least 1");
         }
-        if self.past < Duration::zero() || self.ahead < Duration::zero() {
+        if self.past < SignedDuration::ZERO || self.ahead < SignedDuration::ZERO {
             return Err("the replay window must not be negative");
         }
         if self.retention < self.past + self.ahead {
@@ -86,8 +86,8 @@ impl ReplayConfig {
 
 #[derive(Debug, Clone, Copy)]
 struct Seen {
-    recorded_at: DateTime<Utc>,
-    signed: DateTime<Utc>,
+    recorded_at: Timestamp,
+    signed: Timestamp,
 }
 
 /// The seen-message record and the horizon before which this node makes no statement.
@@ -95,12 +95,12 @@ struct Seen {
 pub struct ReplayGuard {
     config: ReplayConfig,
     seen: HashMap<(String, String), Seen>,
-    horizon: DateTime<Utc>,
+    horizon: Timestamp,
 }
 
 impl ReplayGuard {
     #[must_use]
-    pub fn new(config: ReplayConfig, started: DateTime<Utc>) -> Self {
+    pub fn new(config: ReplayConfig, started: Timestamp) -> Self {
         Self {
             config,
             seen: HashMap::new(),
@@ -109,7 +109,7 @@ impl ReplayGuard {
     }
 
     #[must_use]
-    pub fn horizon(&self) -> DateTime<Utc> {
+    pub fn horizon(&self) -> Timestamp {
         self.horizon
     }
 
@@ -132,8 +132,8 @@ impl ReplayGuard {
         &mut self,
         key_id: &str,
         message_id: &str,
-        signed: DateTime<Utc>,
-        now: DateTime<Utc>,
+        signed: Timestamp,
+        now: Timestamp,
     ) -> Decision {
         self.sweep_retention(now);
 
@@ -164,7 +164,7 @@ impl ReplayGuard {
     }
 
     /// Remove entries whose `now - recorded_at > retention`.
-    fn sweep_retention(&mut self, now: DateTime<Utc>) {
+    fn sweep_retention(&mut self, now: Timestamp) {
         let retention = self.config.retention;
         self.seen
             .retain(|_, entry| now - entry.recorded_at <= retention);
@@ -179,7 +179,7 @@ impl ReplayGuard {
     /// `Ahead` and later evicted here could, once the wall clock passes its signed time, be
     /// delivered `Fresh` on a replay. That is outside the spec's guarantee, which is stated over
     /// messages first delivered `Fresh`.
-    fn evict_for_capacity(&mut self, now: DateTime<Utc>) {
+    fn evict_for_capacity(&mut self, now: Timestamp) {
         while self.seen.len() > self.config.capacity {
             let Some((key, entry)) = self
                 .seen
@@ -203,15 +203,15 @@ impl ReplayGuard {
 /// An insertion-ordered map with an age limit and a hard cap; the oldest insertion is evicted first.
 #[derive(Debug)]
 pub struct Bounded<V> {
-    ttl: Duration,
+    ttl: SignedDuration,
     capacity: usize,
-    entries: HashMap<String, (DateTime<Utc>, V)>,
+    entries: HashMap<String, (Timestamp, V)>,
     order: std::collections::VecDeque<String>,
 }
 
 impl<V> Bounded<V> {
     #[must_use]
-    pub fn new(ttl: Duration, capacity: usize) -> Self {
+    pub fn new(ttl: SignedDuration, capacity: usize) -> Self {
         Self {
             ttl,
             capacity,
@@ -220,7 +220,7 @@ impl<V> Bounded<V> {
         }
     }
 
-    pub fn insert(&mut self, key: String, value: V, now: DateTime<Utc>) -> Option<V> {
+    pub fn insert(&mut self, key: String, value: V, now: Timestamp) -> Option<V> {
         self.sweep(now);
         let previous = self.entries.insert(key.clone(), (now, value));
         if previous.is_none() {
@@ -256,12 +256,12 @@ impl<V> Bounded<V> {
 
     /// How long ago this key was inserted, if it is still held.
     #[must_use]
-    pub fn age_of(&self, key: &str, now: DateTime<Utc>) -> Option<Duration> {
+    pub fn age_of(&self, key: &str, now: Timestamp) -> Option<SignedDuration> {
         self.entries.get(key).map(|(inserted, _)| now - *inserted)
     }
 
     #[must_use]
-    pub fn ttl(&self) -> Duration {
+    pub fn ttl(&self) -> SignedDuration {
         self.ttl
     }
 
@@ -270,7 +270,7 @@ impl<V> Bounded<V> {
     }
 
     /// Remove everything older than the ttl. Returns how many entries went.
-    pub fn sweep(&mut self, now: DateTime<Utc>) -> usize {
+    pub fn sweep(&mut self, now: Timestamp) -> usize {
         let ttl = self.ttl;
         let before = self.entries.len();
         self.entries
@@ -327,8 +327,8 @@ pub struct Knock {
     pub claimed_global_id: String,
     pub key_id: String,
     pub reason: &'static str,
-    pub first_seen: DateTime<Utc>,
-    pub last_seen: DateTime<Utc>,
+    pub first_seen: Timestamp,
+    pub last_seen: Timestamp,
     pub count: u64,
 }
 
@@ -382,7 +382,7 @@ pub struct InboundState {
 
 impl InboundState {
     #[must_use]
-    pub fn new(replay: ReplayConfig, gate: GateConfig, started: DateTime<Utc>) -> Self {
+    pub fn new(replay: ReplayConfig, gate: GateConfig, started: Timestamp) -> Self {
         Self {
             gate,
             guard: ReplayGuard::new(replay, started),
@@ -396,7 +396,7 @@ impl InboundState {
         verdict: &SenderVerdict,
         claimed_global_id: &str,
         proof_key_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Admission {
         match verdict {
             SenderVerdict::Verified { key_id } => {
@@ -426,8 +426,8 @@ impl InboundState {
         &mut self,
         key_id: &str,
         message_id: &str,
-        signed: DateTime<Utc>,
-        now: DateTime<Utc>,
+        signed: Timestamp,
+        now: Timestamp,
     ) -> Decision {
         let decision = self.guard.check(key_id, message_id, signed, now);
         match decision {
@@ -458,7 +458,7 @@ impl InboundState {
         verdict: &SenderVerdict,
         claimed_global_id: &str,
         proof_key_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         // Both strings come off the wire before any verification, so they are attacker-controlled
         // and unbounded in length; truncate (char-boundary-safe) before they are stored anywhere,
@@ -499,8 +499,8 @@ impl InboundState {
 mod tests {
     use super::*;
 
-    fn t(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_700_000_000 + secs, 0).expect("valid timestamp")
+    fn t(secs: i64) -> Timestamp {
+        Timestamp::from_secs(1_700_000_000 + secs).expect("valid timestamp")
     }
 
     fn guard() -> ReplayGuard {
@@ -673,9 +673,9 @@ mod tests {
     #[test]
     fn retention_shorter_than_the_window_is_refused() {
         let bad = ReplayConfig {
-            past: Duration::seconds(300),
-            ahead: Duration::seconds(60),
-            retention: Duration::seconds(359),
+            past: SignedDuration::from_secs(300),
+            ahead: SignedDuration::from_secs(60),
+            retention: SignedDuration::from_secs(359),
             capacity: 10,
         };
         assert!(bad.validate().is_err());
@@ -685,9 +685,9 @@ mod tests {
     #[test]
     fn a_negative_past_or_ahead_is_refused() {
         let negative_past = ReplayConfig {
-            past: Duration::seconds(-1),
-            ahead: Duration::seconds(60),
-            retention: Duration::seconds(3600),
+            past: SignedDuration::from_secs(-1),
+            ahead: SignedDuration::from_secs(60),
+            retention: SignedDuration::from_secs(3600),
             capacity: 10,
         };
         assert_eq!(
@@ -695,9 +695,9 @@ mod tests {
             Err("the replay window must not be negative")
         );
         let negative_ahead = ReplayConfig {
-            past: Duration::seconds(60),
-            ahead: Duration::seconds(-1),
-            retention: Duration::seconds(3600),
+            past: SignedDuration::from_secs(60),
+            ahead: SignedDuration::from_secs(-1),
+            retention: SignedDuration::from_secs(3600),
             capacity: 10,
         };
         assert_eq!(
@@ -706,9 +706,9 @@ mod tests {
         );
         // Control: zero is not negative and is accepted (subject to the retention check).
         let zero = ReplayConfig {
-            past: Duration::zero(),
-            ahead: Duration::zero(),
-            retention: Duration::zero(),
+            past: SignedDuration::ZERO,
+            ahead: SignedDuration::ZERO,
+            retention: SignedDuration::ZERO,
             capacity: 10,
         };
         assert!(zero.validate().is_ok());
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn bounded_expires_by_age_and_by_capacity() {
-        let mut b: Bounded<u32> = Bounded::new(Duration::seconds(60), 2);
+        let mut b: Bounded<u32> = Bounded::new(SignedDuration::from_secs(60), 2);
         b.insert("a".to_string(), 1, t(0));
         b.insert("b".to_string(), 2, t(1));
         assert_eq!(b.len(), 2);
@@ -733,7 +733,7 @@ mod tests {
         assert_eq!(b.sweep(t(101)), 0);
         assert_eq!(b.get("d"), Some(&4));
         // age_of is how the caller tells an expired entry from a live one.
-        assert_eq!(b.age_of("d", t(130)), Some(Duration::seconds(30)));
+        assert_eq!(b.age_of("d", t(130)), Some(SignedDuration::from_secs(30)));
         assert_eq!(b.age_of("nope", t(130)), None);
     }
 

@@ -10,7 +10,7 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 
 use crate::security_events::{
     EventGate, FailureLimiter, LimiterConfig, SecurityEvent, SecurityEventKind, SecuritySink,
@@ -29,24 +29,24 @@ pub struct LoginLimits {
     /// Keyed by source IP: the backstop against one source spraying usernames.
     pub per_source: LimiterConfig,
     /// At most one event line per (kind, surface) per interval; zero writes every event.
-    pub event_interval: Duration,
+    pub event_interval: SignedDuration,
 }
 
 impl Default for LoginLimits {
     fn default() -> Self {
         let limiter = |free_failures, lockout_after| LimiterConfig {
             free_failures,
-            window: Duration::minutes(15),
-            base_delay: Duration::seconds(1),
-            max_delay: Duration::seconds(30),
+            window: SignedDuration::from_mins(15),
+            base_delay: SignedDuration::from_secs(1),
+            max_delay: SignedDuration::from_secs(30),
             lockout_after,
-            lockout: Duration::minutes(15),
+            lockout: SignedDuration::from_mins(15),
             max_keys: 10_000,
         };
         Self {
             per_user: limiter(3, 10),
             per_source: limiter(10, 50),
-            event_interval: Duration::seconds(1),
+            event_interval: SignedDuration::from_secs(1),
         }
     }
 }
@@ -61,7 +61,7 @@ pub struct InboundLimits {
     /// `MAIL` commands accepted per source per minute.
     pub messages_per_minute: u32,
     /// At most one event line per (kind, surface) per interval; zero writes every event.
-    pub event_interval: Duration,
+    pub event_interval: SignedDuration,
 }
 
 impl Default for InboundLimits {
@@ -69,7 +69,7 @@ impl Default for InboundLimits {
         Self {
             connections_per_minute: 120,
             messages_per_minute: 240,
-            event_interval: Duration::seconds(1),
+            event_interval: SignedDuration::from_secs(1),
         }
     }
 }
@@ -79,11 +79,11 @@ impl Default for InboundLimits {
 fn per_minute(limit: u32) -> FailureLimiter {
     FailureLimiter::new(LimiterConfig {
         free_failures: u32::MAX,
-        window: Duration::minutes(1),
-        base_delay: Duration::zero(),
-        max_delay: Duration::zero(),
+        window: SignedDuration::from_mins(1),
+        base_delay: SignedDuration::ZERO,
+        max_delay: SignedDuration::ZERO,
         lockout_after: limit.saturating_add(1),
-        lockout: Duration::minutes(1),
+        lockout: SignedDuration::from_mins(1),
         max_keys: 10_000,
     })
 }
@@ -166,7 +166,7 @@ fn bounded(username: &str) -> String {
 
 fn delay_of(verdict: Verdict) -> std::time::Duration {
     match verdict {
-        Verdict::Delay(d) => d.to_std().unwrap_or_default(),
+        Verdict::Delay(d) => std::time::Duration::try_from(d).unwrap_or_default(),
         _ => std::time::Duration::ZERO,
     }
 }
@@ -202,7 +202,7 @@ impl EmailSecurity {
         subject: &str,
         source: &str,
         detail: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         let Some(sink) = self.sink.get() else { return };
         if let Some(detail) = gate.pass(kind, surface, detail, now) {
@@ -226,7 +226,7 @@ impl EmailSecurity {
         surface: &str,
         username: &str,
         source: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<LoginAttempt> {
         let username = bounded(username);
         let key = source_key(source);
@@ -265,7 +265,7 @@ impl EmailSecurity {
         surface: &str,
         username: &str,
         source: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> std::time::Duration {
         let username = bounded(username);
         let (user, user_locked) = self.login.per_user.record_failure(&username, now);
@@ -293,13 +293,13 @@ impl EmailSecurity {
     }
 
     /// At accept: false if the source is over its connections per minute.
-    pub(crate) fn connection_allowed(&self, source: &str, now: DateTime<Utc>) -> bool {
+    pub(crate) fn connection_allowed(&self, source: &str, now: Timestamp) -> bool {
         let connections = &self.inbound.connections;
         self.inbound_allowed(connections, source, "connections_per_minute", now)
     }
 
     /// At `MAIL`: false if the source is over its messages per minute.
-    pub(crate) fn message_allowed(&self, source: &str, now: DateTime<Utc>) -> bool {
+    pub(crate) fn message_allowed(&self, source: &str, now: Timestamp) -> bool {
         let messages = &self.inbound.messages;
         self.inbound_allowed(messages, source, "messages_per_minute", now)
     }
@@ -309,7 +309,7 @@ impl EmailSecurity {
         limiter: &FailureLimiter,
         source: &str,
         limit: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         let key = source_key(source);
         if matches!(limiter.check(&key, now), Verdict::Refuse { .. }) {
@@ -340,7 +340,7 @@ pub(crate) struct LoginAttempt {
 
 impl LoginAttempt {
     /// A wrong password: records it and returns how long to hold the answer.
-    pub(crate) fn failed(self, now: DateTime<Utc>) -> std::time::Duration {
+    pub(crate) fn failed(self, now: Timestamp) -> std::time::Duration {
         self.security
             .login_failed(&self.surface, &self.username, &self.source, now)
     }
@@ -357,20 +357,19 @@ impl Drop for LoginAttempt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        "2026-10-07T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn quick(lockout_after: u32) -> LoginLimits {
         let limiter = LimiterConfig {
             free_failures: 1,
-            window: Duration::minutes(15),
-            base_delay: Duration::milliseconds(1),
-            max_delay: Duration::milliseconds(5),
+            window: SignedDuration::from_mins(15),
+            base_delay: SignedDuration::from_millis(1),
+            max_delay: SignedDuration::from_millis(5),
             lockout_after,
-            lockout: Duration::minutes(15),
+            lockout: SignedDuration::from_mins(15),
             max_keys: 100,
         };
         LoginLimits {
@@ -379,7 +378,7 @@ mod tests {
                 lockout_after: 1_000,
                 ..limiter
             },
-            event_interval: Duration::zero(),
+            event_interval: SignedDuration::ZERO,
         }
     }
 
@@ -388,7 +387,7 @@ mod tests {
         let s = EmailSecurity::default().with_inbound(InboundLimits {
             connections_per_minute: 1,
             messages_per_minute: 1,
-            event_interval: Duration::zero(),
+            event_interval: SignedDuration::ZERO,
         });
         let now = t0();
         assert!(s.connection_allowed("2001:db8:1:2::1", now));
@@ -410,10 +409,10 @@ mod tests {
                 .failed(now);
         }
         // Negative control: locked.
-        let later = now + Duration::minutes(14);
+        let later = now + SignedDuration::from_mins(14);
         assert!(s.begin_login("t", "alice", "10.0.0.1", later).is_none());
         // Positive control: the lockout ends.
-        let later = now + Duration::minutes(15);
+        let later = now + SignedDuration::from_mins(15);
         assert!(s.begin_login("t", "alice", "10.0.0.1", later).is_some());
     }
 
@@ -513,17 +512,17 @@ mod tests {
         let s = EmailSecurity::default().with_inbound(InboundLimits {
             connections_per_minute: 2,
             messages_per_minute: 1,
-            event_interval: Duration::zero(),
+            event_interval: SignedDuration::ZERO,
         });
         let now = t0();
         assert!(s.connection_allowed("10.0.0.1", now));
         assert!(s.connection_allowed("10.0.0.1", now));
         // Negative control: the third in the minute is refused, and so is the next.
         assert!(!s.connection_allowed("10.0.0.1", now));
-        assert!(!s.connection_allowed("10.0.0.1", now + Duration::seconds(30)));
+        assert!(!s.connection_allowed("10.0.0.1", now + SignedDuration::from_secs(30)));
         // Positive controls: another source is unaffected, and the limit resets after the minute.
         assert!(s.connection_allowed("10.0.0.2", now));
-        assert!(s.connection_allowed("10.0.0.1", now + Duration::seconds(61)));
+        assert!(s.connection_allowed("10.0.0.1", now + SignedDuration::from_secs(61)));
         // Messages count separately from connections.
         assert!(s.message_allowed("10.0.0.1", now));
         assert!(!s.message_allowed("10.0.0.1", now));

@@ -133,11 +133,7 @@ fn fixed_message() -> SecureMessage {
     );
     message.message_id =
         UuidWrapper::new(uuid::Uuid::parse_str("6f0e8a3c-2b1d-4c5e-9a7f-0123456789ab").unwrap());
-    message.timestamp = DateTimeWrapper::new(
-        chrono::DateTime::parse_from_rfc3339("2026-10-07T12:00:00.123456789Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
-    );
+    message.timestamp = DateTimeWrapper::new("2026-10-07T12:00:00.123456789Z".parse().unwrap());
     message.add_routing_hop("relay-1");
     message.add_metadata("reply_to", "127.0.0.1:1");
     message

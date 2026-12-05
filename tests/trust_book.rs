@@ -2,12 +2,12 @@
 //! The trust book (ROADMAP row 33, slice 1): a first contact is a knock that grants nothing, and the
 //! holder pins an account key from a knock only by typing its key id back.
 
-use chrono::{Duration, Utc};
 use ed25519_dalek::SigningKey;
 use synapse::CryptoManager;
 use synapse::certificate::{AgentCertificate, Permission};
 use synapse::keystore::trust_book::{MAX_FIELD, MAX_KNOCKS, PinError, TrustBook};
 use synapse::sender_auth::{SenderVerdict, TrustStore, UnverifiableReason, key_id};
+use synapse::time::{SignedDuration, Timestamp};
 use synapse::types::{SecureMessage, SecurityLevel};
 
 fn account_key(seed: u8) -> SigningKey {
@@ -22,7 +22,7 @@ fn agent() -> CryptoManager {
 
 /// A certificate from `account` for `holder`, valid for an hour around now.
 fn cert_for(account: &SigningKey, holder: &CryptoManager, global_id: &str) -> AgentCertificate {
-    let now = Utc::now();
+    let now = Timestamp::now();
     AgentCertificate::sign(
         AgentCertificate {
             version: 1,
@@ -32,8 +32,8 @@ fn cert_for(account: &SigningKey, holder: &CryptoManager, global_id: &str) -> Ag
             subject_global_id: global_id.to_string(),
             subject_signing_key: holder.public_key_bytes().expect("public key"),
             subject_sealing_key: [0u8; 32],
-            not_before: now - Duration::minutes(1),
-            not_after: now + Duration::hours(1),
+            not_before: now - SignedDuration::from_mins(1),
+            not_after: now + SignedDuration::from_hours(1),
             permissions: vec![Permission::Send],
             may_delegate: 1,
             signature: [0u8; 64],
@@ -69,7 +69,7 @@ fn book_with_a_knock(account: &SigningKey) -> (tempfile::TempDir, TrustBook) {
         "senderkeyid",
         Some(&account_id(account)),
         "unknown_issuer",
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     (home, book)
@@ -101,7 +101,7 @@ fn a_knock_alone_grants_nothing_and_a_pin_does() {
             "alice",
             account.verifying_key().to_bytes(),
             &account_id(&account),
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
     assert_eq!(pinned.key_id, account_id(&account));
@@ -120,7 +120,7 @@ fn a_pin_needs_a_name_the_key_id_typed_back_and_a_listed_knock() {
     let key = account.verifying_key().to_bytes();
     let (_home, book) = book_with_a_knock(&account);
     let id = account_id(&account);
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     // Each refusal writes nothing: the knock stays and nothing is pinned.
     assert_eq!(
@@ -177,7 +177,7 @@ fn a_pin_needs_a_name_the_key_id_typed_back_and_a_listed_knock() {
 fn knocks_are_bounded_cut_to_length_and_counted() {
     let home = tempfile::tempdir().unwrap();
     let book = TrustBook::open(home.path());
-    let t0 = Utc::now();
+    let t0 = Timestamp::now();
 
     // The same knock again is counted, not duplicated.
     for i in 0..3 {
@@ -186,7 +186,7 @@ fn knocks_are_bounded_cut_to_length_and_counted() {
             "k1",
             Some("acct1"),
             "unknown_issuer",
-            t0 + Duration::seconds(i),
+            t0 + SignedDuration::from_secs(i),
         )
         .unwrap();
     }
@@ -216,7 +216,7 @@ fn knocks_are_bounded_cut_to_length_and_counted() {
             "k",
             None,
             "unsigned",
-            t0 + Duration::seconds(10 + i64::try_from(i).unwrap()),
+            t0 + SignedDuration::from_secs(10 + i64::try_from(i).unwrap()),
         )
         .unwrap();
     }
@@ -244,7 +244,7 @@ fn a_hand_edited_pin_is_corrupt_and_never_loaded() {
         "alice",
         account.verifying_key().to_bytes(),
         &account_id(&account),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     // The file now names a key whose hash is not the id it claims.

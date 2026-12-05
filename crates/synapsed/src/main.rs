@@ -119,7 +119,9 @@ async fn main() -> ExitCode {
             settings
                 .redelivery_gaps_secs
                 .iter()
-                .map(|s| chrono::Duration::seconds(i64::try_from(*s).unwrap_or(i64::MAX)))
+                .map(|s| {
+                    synapse::time::SignedDuration::from_secs(i64::try_from(*s).unwrap_or(i64::MAX))
+                })
                 .collect(),
         )
         .with_fetch_log(

@@ -16,8 +16,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::Utc;
 use synapse::keystore::{Keystore, KeystoreError};
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig};
 use synapsed_client::{Daemon as Client, MailError};
 
@@ -55,11 +55,11 @@ async fn a_full_home_renews_an_expired_certificate_when_the_client_claims() {
     let path = home.path().to_path_buf();
 
     // Make the role three days ago, so its 24 h certificate ended two days ago.
-    let long_ago = Utc::now() - chrono::Duration::days(3);
+    let long_ago = Timestamp::now() - synapse::time::SignedDuration::from_hours(24 * 3);
     let store = Keystore::open(&path).unwrap();
     let old = store.role("alpha", long_ago).unwrap();
     assert!(
-        old.not_after < Utc::now() - chrono::Duration::days(1),
+        old.not_after < Timestamp::now() - synapse::time::SignedDuration::from_hours(24),
         "the setup certificate must already be expired"
     );
     let before = std::fs::read(cert_path(&path, "alpha")).unwrap();
@@ -79,10 +79,10 @@ async fn a_full_home_renews_an_expired_certificate_when_the_client_claims() {
     assert_ne!(before, after, "cert.pem was rewritten");
     let renewed = Keystore::open(&path)
         .unwrap()
-        .role("alpha", Utc::now())
+        .role("alpha", Timestamp::now())
         .unwrap();
     assert!(
-        renewed.not_after > Utc::now() + chrono::Duration::hours(12),
+        renewed.not_after > Timestamp::now() + synapse::time::SignedDuration::from_hours(12),
         "the renewed certificate is current: {}",
         renewed.not_after
     );
@@ -101,8 +101,8 @@ async fn a_role_only_home_cannot_renew_and_the_claim_says_certificate_expired() 
         .issue_role_certificate(
             "alpha",
             pubs,
-            Utc::now() - chrono::Duration::days(10),
-            chrono::Duration::days(8),
+            Timestamp::now() - synapse::time::SignedDuration::from_hours(24 * 10),
+            synapse::time::SignedDuration::from_hours(24 * 8),
         )
         .unwrap();
     Keystore::install_role_certificate(lane.path(), "alpha", &pem).unwrap();
@@ -146,7 +146,12 @@ async fn control_a_role_only_home_with_a_current_certificate_claims() {
     let pubs = Keystore::init_role(lane.path(), "acct", "alpha").unwrap();
     let pem = Keystore::open(daemon_home.path())
         .unwrap()
-        .issue_role_certificate("alpha", pubs, Utc::now(), chrono::Duration::days(8))
+        .issue_role_certificate(
+            "alpha",
+            pubs,
+            Timestamp::now(),
+            synapse::time::SignedDuration::from_hours(24 * 8),
+        )
         .unwrap();
     Keystore::install_role_certificate(lane.path(), "alpha", &pem).unwrap();
     std::fs::copy(

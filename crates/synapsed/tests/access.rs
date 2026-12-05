@@ -8,18 +8,18 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, SubsecRound, Utc};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use synapse::certificate::{AgentCertificate, Permission, chain_to_pem};
 use synapse::keystore::Keystore;
 use synapse::roles::{claim_signing_input_v2, sign_claim_for};
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig};
 
 struct Running {
     addr: SocketAddr,
     home: tempfile::TempDir,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
 }
@@ -68,7 +68,7 @@ async fn start_with_peers(home: tempfile::TempDir, peers: &[&str]) -> Running {
     };
     let daemon = Daemon::open(&cfg)
         .expect("open daemon")
-        .with_redelivery_gaps(vec![chrono::Duration::milliseconds(300); 3])
+        .with_redelivery_gaps(vec![synapse::time::SignedDuration::from_millis(300); 3])
         .with_redelivery_check(Duration::from_millis(50))
         .with_default_peers(peers.iter().map(|p| (*p).to_string()).collect());
     let started_at = daemon.started_at();
@@ -123,8 +123,9 @@ async fn post_claim(d: &Running, req: &synapse::roles::ClaimRequest) -> String {
 /// Claim `role` the usual way: its certificate is one link, signed by the account key.
 async fn claim(d: &Running, role: &str) -> String {
     let store = Keystore::open(d.home.path()).unwrap();
-    let identity = store.role(role, Utc::now()).unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let identity = store.role(role, Timestamp::now()).unwrap();
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let req = sign_claim_for(&identity, &instance_id(d), nonce, signed_at).unwrap();
     post_claim(d, &req).await
@@ -155,7 +156,7 @@ async fn claim_sub_agent_of_pm(d: &Running) -> String {
             .try_into()
             .unwrap(),
     );
-    let now = Utc::now();
+    let now = Timestamp::now();
     let key_id = |k: &SigningKey| synapse::sender_auth::key_id(&k.verifying_key().to_bytes());
     let cert = |issuer: &SigningKey, label: &str, id: &str, subject: &SigningKey, delegate: u8| {
         AgentCertificate::sign(
@@ -167,8 +168,8 @@ async fn claim_sub_agent_of_pm(d: &Running) -> String {
                 subject_global_id: id.to_string(),
                 subject_signing_key: subject.verifying_key().to_bytes(),
                 subject_sealing_key: [7; 32],
-                not_before: now - chrono::Duration::minutes(5),
-                not_after: now + chrono::Duration::hours(1),
+                not_before: now - synapse::time::SignedDuration::from_mins(5),
+                not_after: now + synapse::time::SignedDuration::from_hours(1),
                 permissions: vec![Permission::Send, Permission::Ack],
                 may_delegate: delegate,
                 signature: [0; 64],
@@ -178,7 +179,9 @@ async fn claim_sub_agent_of_pm(d: &Running) -> String {
     };
     let root = cert(&account_key, "pm", "pm@acct", &pm_key, 1);
     let leaf = cert(&pm_key, "worker", "worker.pm@acct", &worker_key, 0);
-    let signed_at = (Utc::now().max(d.started_at + chrono::Duration::seconds(1))).trunc_subsecs(0);
+    let signed_at = (Timestamp::now()
+        .max(d.started_at + synapse::time::SignedDuration::from_secs(1)))
+    .trunc_secs();
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let text = claim_signing_input_v2("worker.pm@acct", &instance_id(d), &nonce, signed_at);
     let req = synapse::roles::ClaimRequest {
@@ -543,12 +546,14 @@ async fn a_chain_issued_sub_agent_can_be_mailed_by_its_creator() {
             "worker",
             keys,
             &[Permission::Send, Permission::Ack],
-            Utc::now(),
-            chrono::Duration::hours(1),
+            Timestamp::now(),
+            synapse::time::SignedDuration::from_hours(1),
         )
         .expect("pm holds role-admin, so it may delegate");
     let chain = synapse::certificate::chain_from_pem(&pem).unwrap();
-    let signed_at = (Utc::now().max(d.started_at + chrono::Duration::seconds(1))).trunc_subsecs(0);
+    let signed_at = (Timestamp::now()
+        .max(d.started_at + synapse::time::SignedDuration::from_secs(1)))
+    .trunc_secs();
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let text = claim_signing_input_v2("worker.pm@acct", &instance_id(&d), &nonce, signed_at);
     let req = synapse::roles::ClaimRequest {
@@ -592,15 +597,17 @@ async fn a_sub_agent_claims_from_its_own_home_and_receives_its_creators_mail() {
             "worker",
             keys,
             &[Permission::Send, Permission::Ack],
-            Utc::now(),
-            chrono::Duration::hours(1),
+            Timestamp::now(),
+            synapse::time::SignedDuration::from_hours(1),
         )
         .unwrap();
     Keystore::install_role_certificate(sub_home.path(), "worker", &pem).unwrap();
 
-    let identity = synapse::keystore::load_role(sub_home.path(), "worker", Utc::now()).unwrap();
+    let identity =
+        synapse::keystore::load_role(sub_home.path(), "worker", Timestamp::now()).unwrap();
     assert_eq!(identity.global_id, "worker.pm@acct");
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let req = sign_claim_for(&identity, &instance_id(&d), nonce, signed_at).unwrap();
     let worker = post_claim(&d, &req).await;

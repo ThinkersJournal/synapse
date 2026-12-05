@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Mutex;
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -240,8 +240,8 @@ pub struct Record {
     pub notes: String,
     /// 1 at creation, +1 per accepted write.
     pub revision: u64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// The fields a writer supplies to create a record.
@@ -332,7 +332,7 @@ pub struct HistoryEntry {
     pub revision: u64,
     /// The writer's verified role.
     pub writer: String,
-    pub written_at: DateTime<Utc>,
+    pub written_at: Timestamp,
     pub change: Change,
     /// The writer's own signature, when the client signed (S7). Inside the hash when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,7 +359,7 @@ impl HistoryEntry {
             id: &self.id,
             revision: self.revision,
             writer: &self.writer,
-            written_micros: self.written_at.timestamp_micros(),
+            written_micros: self.written_at.micros(),
             change: &self.change,
             sig: &self.sig,
             prev_hash: &self.prev_hash,
@@ -415,7 +415,7 @@ pub fn fold(history: &[HistoryEntry]) -> Result<Record, StateError> {
     record.ok_or_else(|| StateError::Store("empty history".into()))
 }
 
-fn from_new(id: &str, new: &NewRecord, now: DateTime<Utc>) -> Record {
+fn from_new(id: &str, new: &NewRecord, now: Timestamp) -> Record {
     Record {
         id: id.to_string(),
         uid: None,
@@ -586,14 +586,14 @@ pub trait StateStore {
         caller: &Caller,
         new: NewRecord,
         sig: Option<WriteSig>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Record, StateError>;
     /// [`StateStore::create_signed`] without a signature: the entry is recorded as unsigned.
     fn create(
         &self,
         caller: &Caller,
         new: NewRecord,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Record, StateError> {
         self.create_signed(caller, new, None, now)
     }
@@ -607,7 +607,7 @@ pub trait StateStore {
         expected: u64,
         patch: Patch,
         sig: Option<WriteSig>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Record, StateError>;
     /// [`StateStore::patch_signed`] without a signature: the entry is recorded as unsigned.
     fn patch(
@@ -616,7 +616,7 @@ pub trait StateStore {
         id: &str,
         expected: u64,
         patch: Patch,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Record, StateError> {
         self.patch_signed(caller, id, expected, patch, None, now)
     }
@@ -626,13 +626,13 @@ pub trait StateStore {
         &self,
         caller: &Caller,
         id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<(Record, Derived)>, StateError>;
     fn list_views(
         &self,
         caller: &Caller,
         filter: &Filter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<(Record, Derived)>, StateError>;
     /// The checker reports what it looked up. Needs `state-derive`; no other grant lets a role
     /// write a fact.
@@ -640,7 +640,7 @@ pub trait StateStore {
         &self,
         caller: &Caller,
         reports: Vec<FactReport>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), StateError>;
     /// The distinct facts named by records that are not done or cancelled: what the checker polls.
     /// Needs `state-derive`.
@@ -648,7 +648,7 @@ pub trait StateStore {
     /// Notify the parties of every record whose derived state has changed since the last call
     /// (a fact flipped, it went stale, it became unblocked), once per change. Returns how many
     /// notices were queued. The first call for a record only records its state.
-    fn refresh_derived(&self, now: DateTime<Utc>) -> Result<usize, StateError>;
+    fn refresh_derived(&self, now: Timestamp) -> Result<usize, StateError>;
     /// Up to `max` notices not yet delivered, oldest first.
     fn pending_notices(&self, max: usize) -> Result<Vec<Notice>, StateError>;
     /// Mark a notice delivered. Idempotent.
@@ -718,7 +718,7 @@ impl<B: Backend> StateEngine<B> {
         &self,
         txn: &dyn TxnRead,
         record: &Record,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Derived, StateError> {
         let mut facts: BTreeMap<String, FactObservation> = BTreeMap::new();
         let conditions = record
@@ -833,7 +833,7 @@ fn append_entry(
     writer: &str,
     change: Change,
     sig: Option<WriteSig>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), StateError> {
     let prev_hash = txn
         .history(&record.id)?
@@ -876,7 +876,7 @@ impl<B: Backend> StateStore for StateEngine<B> {
         caller: &Caller,
         new: NewRecord,
         sig: Option<WriteSig>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Record, StateError> {
         if !(caller.write || caller.admin) {
             return Err(StateError::Forbidden);
@@ -921,7 +921,7 @@ impl<B: Backend> StateStore for StateEngine<B> {
         expected: u64,
         patch: Patch,
         sig: Option<WriteSig>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Record, StateError> {
         if patch.fields().is_empty() {
             return Err(StateError::Malformed(
@@ -962,7 +962,7 @@ impl<B: Backend> StateStore for StateEngine<B> {
         &self,
         caller: &Caller,
         id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<(Record, Derived)>, StateError> {
         self.backend.read(|txn| {
             let Some(record) = txn.record(id)?.filter(|r| caller.sees(r)) else {
@@ -977,7 +977,7 @@ impl<B: Backend> StateStore for StateEngine<B> {
         &self,
         caller: &Caller,
         filter: &Filter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<(Record, Derived)>, StateError> {
         self.backend.read(|txn| {
             let mut out = Vec::new();
@@ -1003,7 +1003,7 @@ impl<B: Backend> StateStore for StateEngine<B> {
         &self,
         caller: &Caller,
         reports: Vec<FactReport>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), StateError> {
         if !caller.derive {
             return Err(StateError::Forbidden);
@@ -1043,7 +1043,7 @@ impl<B: Backend> StateStore for StateEngine<B> {
         })
     }
 
-    fn refresh_derived(&self, now: DateTime<Utc>) -> Result<usize, StateError> {
+    fn refresh_derived(&self, now: Timestamp) -> Result<usize, StateError> {
         self.backend.write(|txn| {
             let mut queued = 0;
             for record in txn.all()?.into_iter().filter(|r| !r.state.is_terminal()) {

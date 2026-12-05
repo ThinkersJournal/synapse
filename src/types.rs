@@ -230,8 +230,8 @@
 // This type system provides the foundation for EMRP's flexibility while
 // maintaining strong typing and security throughout the communication process.
 
+use crate::time::Timestamp;
 pub use crate::wire::{DateTimeWrapper, UuidWrapper};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -412,7 +412,7 @@ impl Default for GlobalIdentity {
             local_name: String::new(),
             global_id: String::new(),
             entity_type: EntityType::AiModel,
-            last_seen: DateTimeWrapper::new(Utc::now()),
+            last_seen: DateTimeWrapper::new(Timestamp::now()),
             routing_preferences: HashMap::new(),
         }
     }
@@ -429,14 +429,14 @@ impl GlobalIdentity {
             local_name: local_name.into(),
             global_id: global_id.into(),
             entity_type,
-            last_seen: DateTimeWrapper::new(Utc::now()),
+            last_seen: DateTimeWrapper::new(Timestamp::now()),
             routing_preferences: HashMap::new(),
         }
     }
 
     /// Update the last seen timestamp
     pub fn update_last_seen(&mut self) {
-        self.last_seen = DateTimeWrapper::new(Utc::now());
+        self.last_seen = DateTimeWrapper::new(Timestamp::now());
     }
 }
 
@@ -509,7 +509,7 @@ impl SecureMessage {
             from_global_id: from_global_id.into(),
             encrypted_content,
             sender_proof: crate::sender_auth::SenderProof::unsigned(),
-            timestamp: DateTimeWrapper::new(chrono::Utc::now()),
+            timestamp: DateTimeWrapper::new(Timestamp::now()),
             security_level,
             routing_path: Vec::new(),
             metadata: HashMap::new(),
@@ -698,7 +698,7 @@ impl StreamChunk {
             sequence_number,
             chunk_type: "data".to_string(),
             data: data.into(),
-            timestamp: DateTimeWrapper::new(chrono::Utc::now()),
+            timestamp: DateTimeWrapper::new(Timestamp::now()),
             priority,
             is_final: false,
             compression: "none".to_string(),
@@ -712,7 +712,7 @@ impl StreamChunk {
             sequence_number,
             chunk_type: "end".to_string(),
             data: String::new(),
-            timestamp: DateTimeWrapper::new(chrono::Utc::now()),
+            timestamp: DateTimeWrapper::new(Timestamp::now()),
             priority: StreamPriority::Background,
             is_final: true,
             compression: "none".to_string(),
@@ -755,7 +755,7 @@ impl StreamMetadata {
             stream_type,
             source: source.into(),
             destination: destination.into(),
-            started_at: DateTimeWrapper::new(chrono::Utc::now()),
+            started_at: DateTimeWrapper::new(Timestamp::now()),
             expected_duration: None,
             total_size_estimate: None,
             chunk_size: 32 * 1024, // 32KB default

@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Duration, Utc};
+use crate::time::{SignedDuration, Timestamp};
 
 use crate::replay::Bounded;
 use crate::security_events::{
@@ -32,24 +32,24 @@ pub struct KnockLimits {
     /// Keyed `<source ip>`: the backstop against one source spraying claimed ids.
     pub per_source: LimiterConfig,
     /// At most one event line per (kind, surface) per interval; zero writes every event.
-    pub event_interval: Duration,
+    pub event_interval: SignedDuration,
 }
 
 impl Default for KnockLimits {
     fn default() -> Self {
         let limiter = |free_failures| LimiterConfig {
             free_failures,
-            window: Duration::minutes(5),
-            base_delay: Duration::seconds(1),
-            max_delay: Duration::seconds(60),
+            window: SignedDuration::from_mins(5),
+            base_delay: SignedDuration::from_secs(1),
+            max_delay: SignedDuration::from_secs(60),
             lockout_after: u32::MAX,
-            lockout: Duration::zero(),
+            lockout: SignedDuration::ZERO,
             max_keys: 10_000,
         };
         Self {
             per_sender: limiter(10),
             per_source: limiter(50),
-            event_interval: Duration::seconds(1),
+            event_interval: SignedDuration::from_secs(1),
         }
     }
 }
@@ -102,7 +102,7 @@ impl TransportEvents {
         subject: &str,
         source: Option<&str>,
         detail: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         let Some(sink) = &self.sink else { return };
         if let Some(detail) = self.gate.pass(kind, surface, detail, now) {
@@ -119,7 +119,7 @@ impl TransportEvents {
         source: &str,
         reason: &str,
         proof_key_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         if self.sink.is_none() {
             return;
@@ -170,7 +170,7 @@ impl TransportEvents {
     }
 
     /// Row 10: a verified sender's message was refused as a replay.
-    pub(crate) fn replay(&self, key_id: &str, source: &str, now: DateTime<Utc>) {
+    pub(crate) fn replay(&self, key_id: &str, source: &str, now: Timestamp) {
         let kind = SecurityEventKind::ReplayRefused;
         self.emit(
             kind,
@@ -188,7 +188,7 @@ impl TransportEvents {
         from_global_id: &str,
         source: &str,
         error: crate::sealing::OpenError,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         let kind = SecurityEventKind::UnverifiedSender;
         let detail = error.to_string();
@@ -203,7 +203,7 @@ impl TransportEvents {
     }
 
     /// Row 8: a revocation refused as foreign or forged.
-    pub(crate) fn revocation_refused(&self, issuer_key_id: &str, reason: &str, now: DateTime<Utc>) {
+    pub(crate) fn revocation_refused(&self, issuer_key_id: &str, reason: &str, now: Timestamp) {
         let kind = SecurityEventKind::UnverifiedSender;
         self.emit(
             kind,

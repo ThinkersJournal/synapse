@@ -34,7 +34,7 @@ fn home_with_a_knock(key: &[u8; 32]) -> tempfile::TempDir {
             "sender-key-id",
             Some(&key_id(key)),
             "unknown_issuer",
-            chrono::Utc::now(),
+            synapse::time::Timestamp::now(),
         )
         .unwrap();
     home

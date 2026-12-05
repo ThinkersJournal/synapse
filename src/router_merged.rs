@@ -606,7 +606,7 @@ impl SynapseRouter {
         let incoming = inbox.drain();
 
         let store = self.trust_store.read().await;
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         let mut delivered = Vec::with_capacity(incoming.len());
         for item in incoming {
             let message = item.message;
@@ -1634,7 +1634,7 @@ mod tests {
         let capture = Arc::new(Capture::default());
         router.set_security_sink(capture.clone()).await;
 
-        let now = chrono::Utc::now();
+        let now = crate::time::Timestamp::now();
         server
             .security()
             .begin_login("smtp_auth", "alice", "10.0.0.1", now)

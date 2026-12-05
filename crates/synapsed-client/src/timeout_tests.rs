@@ -111,7 +111,9 @@ fn fake() -> Fake {
                     let mut msg = format!("synapsed-health-v1\n{addr}\n").into_bytes();
                     msg.extend_from_slice(&challenge);
                     let proof = hex(ring::hmac::sign(&key, &msg).as_ref());
-                    let started = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+                    let started = (synapse::time::Timestamp::now()
+                        - synapse::time::SignedDuration::from_hours(1))
+                    .to_rfc3339();
                     reply(
                         &mut stream,
                         &format!(r#"{{"ok":true,"proof":"{proof}","started_at":"{started}"}}"#),
@@ -173,7 +175,10 @@ fn connected(f: &Fake, home: &Path) -> Daemon {
     Daemon::new(
         Daemon::http_client().unwrap(),
         home,
-        (announce_for(f, std::process::id()), Utc::now()),
+        (
+            announce_for(f, std::process::id()),
+            synapse::time::Timestamp::now(),
+        ),
         Mutex::new(Estimator::new()),
     )
 }
@@ -306,7 +311,7 @@ fn a_call_teaches_the_average_and_a_long_poll_does_not() {
 fn a_fresh_latency_file_raises_the_first_probe_and_a_stale_or_bad_one_is_the_floor() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join(LATENCY_FILE);
-    let write = |at: DateTime<Utc>, smoothed: u64| {
+    let write = |at: synapse::time::Timestamp, smoothed: u64| {
         std::fs::write(
             &file,
             format!(
@@ -321,18 +326,21 @@ fn a_fresh_latency_file_raises_the_first_probe_and_a_stale_or_bad_one_is_the_flo
         crate::timeout::FLOOR,
         "no file"
     );
-    write(Utc::now(), 4_000);
+    write(synapse::time::Timestamp::now(), 4_000);
     assert!(
         seed_estimator(home.path()).allowance() > crate::timeout::FLOOR,
         "a daemon that is taking 4 s earns a longer first probe"
     );
-    write(Utc::now() - chrono::Duration::minutes(5), 4_000);
+    write(
+        synapse::time::Timestamp::now() - synapse::time::SignedDuration::from_mins(5),
+        4_000,
+    );
     assert_eq!(
         seed_estimator(home.path()).allowance(),
         crate::timeout::FLOOR,
         "stale"
     );
-    write(Utc::now(), 10_000_000);
+    write(synapse::time::Timestamp::now(), 10_000_000);
     assert_eq!(
         seed_estimator(home.path()).allowance(),
         crate::timeout::CEILING,

@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, SecondsFormat, SubsecRound, Utc};
+use crate::time::Timestamp;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ pub struct ClaimRequest {
     pub chain: Vec<AgentCertificate>,
     /// Fresh for every claim; a nonce is accepted once.
     pub nonce: [u8; 16],
-    pub signed_at: DateTime<Utc>,
+    pub signed_at: Timestamp,
     /// Ed25519 by the leaf's signing key over [`claim_signing_input`] (or, with an audience,
     /// [`claim_signing_input_v2`]). A `Vec`, not `[u8; 64]`, because a request off the wire may
     /// carry any length and a wrong one must be refused.
@@ -55,12 +55,12 @@ pub fn claim_signing_input_v2(
     global_id: &str,
     audience: &str,
     nonce: &[u8; 16],
-    signed_at: DateTime<Utc>,
+    signed_at: Timestamp,
 ) -> String {
     format!(
         "{CLAIM_DOMAIN_TAG_V2}\n{global_id}\n{audience}\n{}\n{}",
         hex(nonce),
-        signed_at.to_rfc3339_opts(SecondsFormat::Secs, true)
+        signed_at.to_rfc3339_secs()
     )
 }
 
@@ -69,7 +69,7 @@ pub fn sign_claim_for(
     identity: &RoleIdentity,
     audience: &str,
     nonce: [u8; 16],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ClaimRequest, ClaimError> {
     let signature = identity
         .crypto
@@ -91,11 +91,11 @@ pub fn sign_claim_for(
 
 /// The exact text a claim signs.
 #[must_use]
-pub fn claim_signing_input(global_id: &str, nonce: &[u8; 16], signed_at: DateTime<Utc>) -> String {
+pub fn claim_signing_input(global_id: &str, nonce: &[u8; 16], signed_at: Timestamp) -> String {
     format!(
         "{CLAIM_DOMAIN_TAG}\n{global_id}\n{}\n{}",
         hex(nonce),
-        signed_at.to_rfc3339_opts(SecondsFormat::Secs, true)
+        signed_at.to_rfc3339_secs()
     )
 }
 
@@ -103,7 +103,7 @@ pub fn claim_signing_input(global_id: &str, nonce: &[u8; 16], signed_at: DateTim
 pub fn sign_claim(
     identity: &RoleIdentity,
     nonce: [u8; 16],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ClaimRequest, ClaimError> {
     let signature = identity
         .crypto
@@ -208,18 +208,18 @@ impl std::error::Error for InvalidState {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleRecord {
     pub epoch: u64,
-    pub claimed_at: DateTime<Utc>,
+    pub claimed_at: Timestamp,
     /// The last time a session of the role was seen; absent in state written before liveness.
     #[serde(default)]
-    pub last_seen: Option<DateTime<Utc>>,
+    pub last_seen: Option<Timestamp>,
     /// Set when the role was idle past the retire ttl; cleared by the role's next claim. A retired
     /// role keeps its epoch, certificate binding and queued mail.
     #[serde(default)]
-    pub retired_at: Option<DateTime<Utc>>,
+    pub retired_at: Option<Timestamp>,
 }
 
 /// How much newer a sighting must be than the recorded one to be worth writing down.
-const SEEN_GRANULARITY: chrono::Duration = chrono::Duration::hours(1);
+const SEEN_GRANULARITY: crate::time::SignedDuration = crate::time::SignedDuration::from_hours(1);
 
 /// Everything that must survive a restart (spec rule 6): every role's epoch, so a restarted table
 /// never reissues an old one. The replay record is deliberately absent; see [`Roles::restore`].
@@ -236,7 +236,7 @@ pub struct Roles {
 
 impl Roles {
     #[must_use]
-    pub fn new(now: DateTime<Utc>) -> Self {
+    pub fn new(now: Timestamp) -> Self {
         Roles {
             roles: BTreeMap::new(),
             claims: ReplayGuard::new(ReplayConfig::default(), now),
@@ -252,7 +252,7 @@ impl Roles {
         req: &ClaimRequest,
         account_keys: &dyn Fn(&str) -> Option<[u8; 32]>,
         revoked: &dyn RevocationLookup,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Grant, ClaimError> {
         if req.chain.len() > MAX_CLAIM_CHAIN {
             return Err(ClaimError::ChainTooLong);
@@ -263,7 +263,7 @@ impl Roles {
         // The signed text carries whole seconds, so judge freshness on exactly that: a sub-second
         // part is unsigned, and an attacker could otherwise nudge a captured claim past a
         // restart's horizon within its second (final review I1).
-        let signed_at = req.signed_at.trunc_subsecs(0);
+        let signed_at = req.signed_at.trunc_secs();
         let text = match &req.audience {
             None => claim_signing_input(&global_id, &req.nonce, signed_at),
             Some(audience) => claim_signing_input_v2(&global_id, audience, &req.nonce, signed_at),
@@ -327,7 +327,7 @@ impl Roles {
     /// record starts empty with its horizon at `now`, so any claim signed at or before `now` is
     /// refused as [`ClaimError::Stale`]: a claim captured before the restart cannot be replayed
     /// after it.
-    pub fn restore(state: RolesState, now: DateTime<Utc>) -> Result<Roles, InvalidState> {
+    pub fn restore(state: RolesState, now: Timestamp) -> Result<Roles, InvalidState> {
         if let Some((global_id, _)) = state.roles.iter().find(|(_, record)| record.epoch == 0) {
             return Err(InvalidState {
                 global_id: global_id.clone(),
@@ -342,7 +342,7 @@ impl Roles {
     /// Record that a session of `global_id` was seen at `seen`. Returns whether the record changed,
     /// which is only so when `seen` is at least an hour past the recorded sighting, so the caller
     /// writes the table out rarely. An unknown role is ignored.
-    pub fn note_seen(&mut self, global_id: &str, seen: DateTime<Utc>) -> bool {
+    pub fn note_seen(&mut self, global_id: &str, seen: Timestamp) -> bool {
         let Some(record) = self.roles.get_mut(global_id) else {
             return false;
         };
@@ -358,7 +358,7 @@ impl Roles {
 
     /// Retire `global_id` now, whatever its idle time. Returns whether the role exists; retiring
     /// a retired role leaves its first `retired_at`.
-    pub fn retire(&mut self, global_id: &str, now: DateTime<Utc>) -> bool {
+    pub fn retire(&mut self, global_id: &str, now: Timestamp) -> bool {
         let Some(record) = self.roles.get_mut(global_id) else {
             return false;
         };
@@ -368,7 +368,7 @@ impl Roles {
 
     /// Bring a retired role back: clear `retired_at` and start its idle clock at `now`. Returns
     /// whether the role exists. A role that was not retired only has its clock restarted.
-    pub fn revive(&mut self, global_id: &str, now: DateTime<Utc>) -> bool {
+    pub fn revive(&mut self, global_id: &str, now: Timestamp) -> bool {
         let Some(record) = self.roles.get_mut(global_id) else {
             return false;
         };
@@ -380,7 +380,7 @@ impl Roles {
     /// Retire every role whose last activity (`last_seen`, else `claimed_at`) is more than `ttl`
     /// before `now` and that is not already retired. Returns the ids retired. Nothing else about
     /// a role changes: its epoch stays, so a returning session claims as usual.
-    pub fn retire_idle(&mut self, now: DateTime<Utc>, ttl: chrono::Duration) -> Vec<String> {
+    pub fn retire_idle(&mut self, now: Timestamp, ttl: crate::time::SignedDuration) -> Vec<String> {
         let mut retired = Vec::new();
         for (global_id, record) in &mut self.roles {
             let active = record

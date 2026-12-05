@@ -2,11 +2,11 @@
 //! The mailbox suite against the PersistAnt-backed SQLite store, plus the durability contract
 //! (board 229): the durable open declares `Machine` and is accepted; the plain-default declaration
 //! is `Process` and `Mailbox::open` refuses it; a reopen keeps acknowledged mail.
-use chrono::Duration;
 use persistant_kv::KvOnRelational;
 use std::sync::Mutex;
 use synapse::mailbox::conformance as suite;
 use synapse::mailbox::{DurabilityClass, MailConfig, MailError, MailStore, Mailbox};
+use synapse::time::SignedDuration;
 use synapse_mailbox_persistant::{PersistantMailStore, SqliteMailStore};
 
 /// Keeps every directory alive until the process ends, as the suite requires.
@@ -66,7 +66,7 @@ fn a_reopen_keeps_queue_acks_and_epochs() {
         let mut mb = Mailbox::open(
             SqliteMailStore::open(&path).unwrap(),
             MailConfig::default(),
-            suite::t0() - Duration::seconds(1),
+            suite::t0() - SignedDuration::from_secs(1),
         )
         .unwrap();
         let epoch = ids.claim(&mut mb, "lane", suite::t0());
@@ -78,17 +78,17 @@ fn a_reopen_keeps_queue_acks_and_epochs() {
         mb.ack(lane, epoch, "acked", suite::t0()).unwrap();
         epoch
     };
-    let later = suite::t0() + Duration::minutes(5);
+    let later = suite::t0() + SignedDuration::from_mins(5);
     let mut mb = Mailbox::open(
         SqliteMailStore::open(&path).unwrap(),
         MailConfig::default(),
         later,
     )
     .unwrap();
-    let next = ids.claim(&mut mb, "lane", later + Duration::seconds(1));
+    let next = ids.claim(&mut mb, "lane", later + SignedDuration::from_secs(1));
     assert!(next > first, "the epoch continues from the store");
     let got = mb
-        .fetch(lane, next, 10, None, later + Duration::seconds(2))
+        .fetch(lane, next, 10, None, later + SignedDuration::from_secs(2))
         .unwrap();
     let kept: Vec<_> = got.iter().map(|d| d.envelope.message_id.as_str()).collect();
     assert_eq!(

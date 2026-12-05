@@ -11,17 +11,17 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use synapse::certificate::chain_to_pem;
 use synapse::keystore::Keystore;
 use synapse::roles::sign_claim_for;
+use synapse::time::Timestamp;
 use synapsed::{Daemon, DaemonConfig, LaunchSenders, LauncherConfig};
 
 struct Running {
     addr: SocketAddr,
     home: tempfile::TempDir,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     senders: LaunchSenders,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
@@ -58,16 +58,16 @@ async fn start_with(launcher_roles: &[&str], senders: &[&str]) -> Running {
     };
     let launcher = LauncherConfig {
         roles: launcher_roles.iter().map(|r| (*r).to_string()).collect(),
-        grace: chrono::Duration::zero(),
-        wait: chrono::Duration::seconds(60),
-        backoff: vec![chrono::Duration::seconds(30)],
+        grace: synapse::time::SignedDuration::ZERO,
+        wait: synapse::time::SignedDuration::from_secs(60),
+        backoff: vec![synapse::time::SignedDuration::from_secs(30)],
     };
     common::allow_all(&config.home);
     let daemon = Daemon::open(&config)
         .expect("open daemon")
         .with_launcher(launcher)
         .with_launch_senders(senders.iter().map(|r| (*r).to_string()).collect())
-        .with_online_window(chrono::Duration::milliseconds(300));
+        .with_online_window(synapse::time::SignedDuration::from_millis(300));
     let started_at = daemon.started_at();
     let handle = daemon.launch_senders();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -125,9 +125,10 @@ async fn claim(d: &Running, role: &str) -> String {
     let instance = announce["instance_id"].as_str().unwrap();
     let identity = Keystore::open(d.home.path())
         .unwrap()
-        .role(role, Utc::now())
+        .role(role, Timestamp::now())
         .unwrap();
-    let signed_at = Utc::now().max(d.started_at + chrono::Duration::seconds(1));
+    let signed_at =
+        Timestamp::now().max(d.started_at + synapse::time::SignedDuration::from_secs(1));
     let req = sign_claim_for(
         &identity,
         instance,
@@ -411,7 +412,7 @@ async fn mixed_mail_signals_on_the_allowed_messages_count_and_time() {
     let (launcher, beta, gamma) = two_senders(&d).await;
     send_to_alpha(&d, &gamma, "early").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let before_beta = Utc::now();
+    let before_beta = Timestamp::now();
     send_to_alpha(&d, &beta, "late").await;
     silence(&d).await;
     let (_, w) = get(&d, "/v1/waiting", &launcher).await;
@@ -419,7 +420,7 @@ async fn mixed_mail_signals_on_the_allowed_messages_count_and_time() {
     assert_eq!(sig["count"], 1, "the unlisted message is not counted: {w}");
     let id = sig["signal_id"].as_str().unwrap();
     let stamp = id.strip_prefix("alpha:").expect("signal id shape");
-    let at: DateTime<Utc> = stamp.parse().unwrap();
+    let at: Timestamp = stamp.parse().unwrap();
     assert!(
         at >= before_beta,
         "signal id {id} is dated by the unlisted message, not the allowed one"

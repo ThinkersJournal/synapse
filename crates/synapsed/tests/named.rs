@@ -39,7 +39,7 @@ fn a_recorded_provider_opens_the_file_the_sqlite_store_wrote() {
         let mut mb = Mailbox::open(
             SqliteMailStore::open(&path).unwrap(),
             MailConfig::default(),
-            t0 - chrono::Duration::seconds(1),
+            t0 - synapse::time::SignedDuration::from_secs(1),
         )
         .unwrap();
         ids.claim(&mut mb, "lane", t0);

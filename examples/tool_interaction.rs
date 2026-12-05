@@ -104,7 +104,7 @@ fn create_tool_metadata(operation: &str) -> HashMap<String, String> {
 
     metadata.insert("operation".to_string(), operation.to_string());
     metadata.insert("tool_type".to_string(), "calculator".to_string());
-    let timestamp = { chrono::Utc::now().to_rfc3339() };
+    let timestamp = { synapse::time::Timestamp::now().to_rfc3339() };
     metadata.insert("timestamp".to_string(), timestamp);
     metadata.insert(
         "request_id".to_string(),
@@ -120,7 +120,7 @@ fn create_response_metadata(operation: &str) -> HashMap<String, String> {
 
     metadata.insert("response_to".to_string(), operation.to_string());
     metadata.insert("tool_type".to_string(), "calculator".to_string());
-    let timestamp = { chrono::Utc::now().to_rfc3339() };
+    let timestamp = { synapse::time::Timestamp::now().to_rfc3339() };
     metadata.insert("timestamp".to_string(), timestamp);
     metadata.insert(
         "response_id".to_string(),

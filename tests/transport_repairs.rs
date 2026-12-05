@@ -160,7 +160,7 @@ fn cert_for(
     holder_sealing: &SealingKeyPair,
     id: &str,
 ) -> AgentCertificate {
-    let now = chrono::Utc::now();
+    let now = synapse::time::Timestamp::now();
     AgentCertificate::sign(
         AgentCertificate {
             version: 1,
@@ -170,8 +170,8 @@ fn cert_for(
             subject_global_id: id.to_string(),
             subject_signing_key: holder.public_key_bytes().expect("public key"),
             subject_sealing_key: *holder_sealing.public_key().as_bytes(),
-            not_before: now - chrono::Duration::minutes(1),
-            not_after: now + chrono::Duration::hours(1),
+            not_before: now - synapse::time::SignedDuration::from_mins(1),
+            not_after: now + synapse::time::SignedDuration::from_hours(1),
             permissions: vec![Permission::Send],
             may_delegate: 0,
             signature: [0u8; 64],

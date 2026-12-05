@@ -9,13 +9,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use chrono::Duration;
 use synapse::email_server::security::{InboundLimits, LoginLimits};
 use synapse::email_server::{
     AuthHandler, ImapServerConfig, SmtpServerConfig, SynapseAuthHandler, SynapseImapServer,
     SynapseSmtpServer, UserPermissions,
 };
 use synapse::security_events::{LimiterConfig, SecurityEvent, SecurityEventKind, SecuritySink};
+use synapse::time::SignedDuration;
 use synapse::transport::providers::TestTransportProvider;
 use synapse::transport::{
     EmailTransportFactory, EmailTransportImpl, MultiTransportRouter, Transport,
@@ -125,11 +125,11 @@ fn auth_handler() -> Arc<dyn AuthHandler + Send + Sync> {
 fn limiter(lockout_after: u32) -> LimiterConfig {
     LimiterConfig {
         free_failures: 1,
-        window: Duration::minutes(15),
-        base_delay: Duration::milliseconds(1),
-        max_delay: Duration::milliseconds(5),
+        window: SignedDuration::from_mins(15),
+        base_delay: SignedDuration::from_millis(1),
+        max_delay: SignedDuration::from_millis(5),
         lockout_after,
-        lockout: Duration::minutes(15),
+        lockout: SignedDuration::from_mins(15),
         max_keys: 1_000,
     }
 }
@@ -139,7 +139,7 @@ fn login_limits(per_user: u32, per_source: u32) -> LoginLimits {
     LoginLimits {
         per_user: limiter(per_user),
         per_source: limiter(per_source),
-        event_interval: Duration::zero(),
+        event_interval: SignedDuration::ZERO,
     }
 }
 
@@ -263,7 +263,7 @@ fn inbound(connections: u32, messages: u32) -> InboundLimits {
     InboundLimits {
         connections_per_minute: connections,
         messages_per_minute: messages,
-        event_interval: Duration::zero(),
+        event_interval: SignedDuration::ZERO,
     }
 }
 

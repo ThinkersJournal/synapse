@@ -119,7 +119,7 @@
 //! # use synapse::identity::IdentityRegistry;
 //! # use synapse::types::{GlobalIdentity, EntityType};
 //! # use synapse::wire::DateTimeWrapper;
-//! # use chrono::Utc;
+//! # use synapse::time::Timestamp;
 //! # use std::collections::HashMap;
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -130,7 +130,7 @@
 //!     local_name: "Alice".to_string(),
 //!     global_id: "alice@ai-lab.example.com".to_string(),
 //!     entity_type: EntityType::AiModel,
-//!     last_seen: DateTimeWrapper::new(Utc::now()),
+//!     last_seen: DateTimeWrapper::new(synapse::time::Timestamp::now()),
 //!     routing_preferences: HashMap::new(),
 //! })?;
 //!
@@ -608,7 +608,7 @@ impl IdentityRegistry {
                 .clone()
                 .unwrap_or_else(|| global_id.to_string()),
             entity_type: EntityType::AiModel, // Default to AiModel
-            last_seen: DateTimeWrapper::new(chrono::Utc::now()),
+            last_seen: DateTimeWrapper::new(crate::time::Timestamp::now()),
             routing_preferences: std::collections::HashMap::new(),
         };
 
@@ -717,7 +717,7 @@ impl IdentityRegistry {
                 global_id: contact.global_id,
                 local_name: contact.local_name,
                 entity_type: contact.entity_type.unwrap_or(EntityType::Human),
-                last_seen: DateTimeWrapper::new(chrono::Utc::now()),
+                last_seen: DateTimeWrapper::new(crate::time::Timestamp::now()),
                 routing_preferences: std::collections::HashMap::new(),
             };
 
@@ -762,7 +762,7 @@ impl IdentityRegistry {
             global_id: "alice@example.com".to_string(),
             local_name: "Alice".to_string(),
             entity_type: EntityType::Human,
-            last_seen: DateTimeWrapper::new(chrono::Utc::now()),
+            last_seen: DateTimeWrapper::new(crate::time::Timestamp::now()),
             routing_preferences: std::collections::HashMap::new(),
         }])
     }
@@ -777,7 +777,7 @@ impl IdentityRegistry {
             global_id: format!("bob@{}", peer_id.split('@').nth(1).unwrap_or("peer.com")),
             local_name: "Bob".to_string(),
             entity_type: EntityType::Human,
-            last_seen: DateTimeWrapper::new(chrono::Utc::now()),
+            last_seen: DateTimeWrapper::new(crate::time::Timestamp::now()),
             routing_preferences: std::collections::HashMap::new(),
         }])
     }
