@@ -104,6 +104,7 @@ Each row is its own PR with a version bump (PM allocates the number). "Verified"
 | 60 | `synapsectl --test mail` failed 7 times with "synapsed did not answer within 5 s" (one full run at `9727530d`, 2026-12-04) | CPU read 100% just after; cause unproven. Reproduce under load, find what exceeds 5 s, then fix the cause | Due **2026-12-12** (PM) |
 | 61 | `crates/synapsed/tests/stall.rs` is flaky | At main `f2c462a1`: 6 of 150 binary runs failed, in several tests (lines 179, 205, 260, 299). Cause not known | Due **2026-12-19** |
 | 62 | `keystore::concurrent_first_loads_agree_on_one_key` failed once in 20 runs (PermissionDenied writing the role certificate) | Fix: retry the replacement while Windows holds the target open. The flake loop passed 100/100 with the fix; that the retry addresses the cause is not proven | Built, in review. Due **2026-12-12** |
+| 63 | A Windows CI job, so the `cfg(windows)` tests run there (`replace_tests` in `src/keystore.rs`; added 2026-12-04, pm-platform agreed) | Every `runs-on` in `.github/workflows/ci_cd.yml` is `ubuntu-latest`, so they are never run there. Done when a required check on Windows runs `cargo test -p synapse --lib keystore` and shows `replace_tests` by name | Not dated |
 
 ## After the flip (unordered, not tasked)
 

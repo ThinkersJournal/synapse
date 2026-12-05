@@ -238,3 +238,14 @@ fn launch_senders_mode_defaults_to_list_and_takes_any_but_not_ancestors_yet() {
     let err = settings(&[("SYNAPSE_LAUNCH_SENDERS_MODE", "everyone")], None).unwrap_err();
     assert!(err.contains("not a mode"), "{err}");
 }
+
+#[test]
+fn a_bad_listen_address_is_refused_at_load_naming_the_key() {
+    for bad in ["7920", "localhost:", "127.0.0.1:99999"] {
+        let env = [("SYNAPSE_ADDR".to_string(), bad.to_string())]
+            .into_iter()
+            .collect();
+        let error = synapsed::settings::load(&env, None).expect_err(bad);
+        assert!(error.contains("listen.addr"), "{bad}: {error}");
+    }
+}
