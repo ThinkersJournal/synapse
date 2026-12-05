@@ -1,4 +1,4 @@
-IMAP polling uses our own client; `async-imap` is gone (ROADMAP row 59)
+Changed: IMAP polling uses our own client; `async-imap` is gone (ROADMAP row 59)
 
 The `imap` feature (off by default) now speaks LOGIN, SELECT, FETCH / UID FETCH and LOGOUT through a small
 client inside `synapse`, so `async-imap` and `pin-utils` (RUSTSEC-2026-0441) leave `Cargo.lock`. The feature
