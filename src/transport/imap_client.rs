@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The part of an IMAP4rev1 (RFC 3501) client the email transport's polling receive uses: LOGIN,
-//! SELECT, FETCH, UID FETCH and LOGOUT (ROADMAP row 59).
+//! STARTTLS, SELECT, FETCH, UID FETCH and LOGOUT (ROADMAP row 59).
 //!
 //! One command is outstanding at a time. The server is not trusted: a line and a whole response each
 //! have a size limit. A literal that would pass the response limit is read and thrown away, and reads
@@ -67,6 +67,57 @@ pub(crate) enum FetchItem {
     Done,
 }
 
+/// A connection, plain or inside TLS.
+pub(crate) trait Wire: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Wire for T {}
+
+/// How the connection is protected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Security {
+    /// `use_ssl` is off.
+    Plain,
+    /// Port 143 with `use_ssl`: nothing but STARTTLS is said before TLS is up.
+    StartTls,
+    /// Any other port with `use_ssl`: TLS from the first byte.
+    Tls,
+}
+
+impl Security {
+    pub(crate) fn new(use_ssl: bool, port: u16) -> Self {
+        match (use_ssl, port) {
+            (false, _) => Security::Plain,
+            (true, 143) => Security::StartTls,
+            (true, _) => Security::Tls,
+        }
+    }
+}
+
+/// Connects, brings up the protection asked for and reads the greeting. The server's certificate
+/// is checked against `tls`'s roots and `host`; nothing falls back to plain text.
+pub(crate) async fn open(
+    host: &str,
+    port: u16,
+    security: Security,
+    tls: native_tls::TlsConnector,
+) -> Result<ImapClient<Box<dyn Wire>>, ImapError> {
+    let tcp = tokio::net::TcpStream::connect((host, port)).await?;
+    let tls = tokio_native_tls::TlsConnector::from(tls);
+    let failed = |e: native_tls::Error| ImapError::Protocol(format!("TLS failed: {e}"));
+    match security {
+        Security::Plain => ImapClient::connect(Box::new(tcp) as Box<dyn Wire>).await,
+        Security::Tls => {
+            let stream = tls.connect(host, tcp).await.map_err(failed)?;
+            ImapClient::connect(Box::new(stream) as Box<dyn Wire>).await
+        }
+        Security::StartTls => {
+            let tcp = ImapClient::connect(tcp).await?.starttls().await?;
+            let stream = tls.connect(host, tcp).await.map_err(failed)?;
+            // No second greeting follows STARTTLS.
+            Ok(ImapClient::new(Box::new(stream) as Box<dyn Wire>))
+        }
+    }
+}
+
 pub(crate) struct ImapClient<S> {
     stream: BufReader<S>,
     commands: u32,
@@ -74,13 +125,30 @@ pub(crate) struct ImapClient<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> ImapClient<S> {
-    /// Takes a connected stream and reads the server's greeting.
-    pub(crate) async fn connect(stream: S) -> Result<Self, ImapError> {
-        let mut client = ImapClient {
+    fn new(stream: S) -> Self {
+        ImapClient {
             stream: BufReader::new(stream),
             commands: 0,
             tag: String::new(),
-        };
+        }
+    }
+
+    /// Asks for TLS and hands the stream back for the handshake.
+    async fn starttls(mut self) -> Result<S, ImapError> {
+        self.send("STARTTLS").await?;
+        self.drain().await?;
+        // Bytes already here came unprotected and would be read as if they had not.
+        if !self.stream.buffer().is_empty() {
+            return Err(ImapError::Protocol(
+                "data followed the STARTTLS reply".to_string(),
+            ));
+        }
+        Ok(self.stream.into_inner())
+    }
+
+    /// Takes a connected stream and reads the server's greeting.
+    pub(crate) async fn connect(stream: S) -> Result<Self, ImapError> {
+        let mut client = Self::new(stream);
         let greeting = client.read_response().await?;
         if starts_with_word(&greeting, b"* OK") || starts_with_word(&greeting, b"* PREAUTH") {
             Ok(client)
@@ -650,6 +718,106 @@ mod tests {
     async fn a_bracket_in_a_value_atom_does_not_swallow_the_response() {
         let got = items(b"* 1 FETCH (FLAGS (foo[) UID 4 RFC822 {2}\r\nhi)\r\nA0001 OK\r\n").await;
         assert_eq!(got, vec![message(Some(4), b"hi")]);
+    }
+
+    #[test]
+    fn use_ssl_decides_the_protection_and_143_means_starttls() {
+        assert_eq!(Security::new(false, 993), Security::Plain);
+        assert_eq!(Security::new(true, 143), Security::StartTls);
+        assert_eq!(Security::new(true, 993), Security::Tls);
+        assert_eq!(Security::new(true, 1993), Security::Tls);
+    }
+
+    /// STARTTLS refused, or never offered: nothing after it is sent, and no plain session results.
+    #[tokio::test]
+    async fn starttls_is_required_and_a_refusal_ends_the_session() {
+        let (client_no, mut far) = client(b"A0001 BAD no STARTTLS here\r\n").await;
+        assert!(matches!(
+            client_no.starttls().await,
+            Err(ImapError::Refused(_))
+        ));
+        let mut sent = Vec::new();
+        far.read_to_end(&mut sent).await.expect("read");
+        assert_eq!(sent, b"A0001 STARTTLS\r\n");
+    }
+
+    #[tokio::test]
+    async fn bytes_sent_before_the_handshake_are_not_believed() {
+        let (client_ok, _far) = client(b"A0001 OK go\r\n* OK injected\r\n").await;
+        assert!(matches!(
+            client_ok.starttls().await,
+            Err(ImapError::Protocol(_))
+        ));
+    }
+
+    /// Both protected modes against a TLS server: LOGIN arrives inside TLS, and a certificate the
+    /// connector does not trust ends the attempt before it.
+    #[tokio::test]
+    async fn tls_and_starttls_log_in_inside_tls_and_check_the_certificate() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).expect("cert");
+        let pem = cert.cert.pem();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key.into())
+            .expect("server config");
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+        for (security, trusted) in [
+            (Security::Tls, true),
+            (Security::StartTls, true),
+            (Security::Tls, false),
+            (Security::StartTls, false),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let acceptor = acceptor.clone();
+            let server = tokio::spawn(async move {
+                let (mut tcp, _) = listener.accept().await.expect("accept");
+                if security == Security::StartTls {
+                    tcp.write_all(b"* OK hi\r\n").await.expect("greeting");
+                    let mut line = [0u8; 64];
+                    let n = tcp.read(&mut line).await.expect("starttls");
+                    assert_eq!(&line[..n], b"A0001 STARTTLS\r\n");
+                    tcp.write_all(b"A0001 OK go\r\n").await.expect("go");
+                }
+                let Ok(mut tls) = acceptor.accept(tcp).await else {
+                    return Vec::new();
+                };
+                if security == Security::Tls {
+                    let _ = tls.write_all(b"* OK hi\r\n").await;
+                }
+                let mut line = vec![0u8; 256];
+                let n = tls.read(&mut line).await.unwrap_or(0);
+                line.truncate(n);
+                let _ = tls.write_all(b"A0001 OK in\r\n").await;
+                line
+            });
+            let mut builder = native_tls::TlsConnector::builder();
+            if trusted {
+                builder.add_root_certificate(
+                    native_tls::Certificate::from_pem(pem.as_bytes()).expect("root"),
+                );
+            }
+            let connector = builder.build().expect("connector");
+            let password = secret();
+            match open("localhost", port, security, connector).await {
+                Ok(mut client) => {
+                    assert!(trusted, "{security:?} accepted an untrusted certificate");
+                    client.login("u", &password).await.expect("login");
+                    let got = server.await.expect("server");
+                    assert!(String::from_utf8_lossy(&got).contains(&password));
+                }
+                Err(e) => {
+                    assert!(!trusted, "{security:?}: {e}");
+                    assert!(server.await.expect("server").is_empty());
+                }
+            }
+        }
     }
 
     #[tokio::test]

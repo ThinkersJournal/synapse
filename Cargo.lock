@@ -3926,6 +3926,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-native-tls",
  "tokio-rustls",
  "tokio-test",
  "tokio-tungstenite",

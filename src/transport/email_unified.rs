@@ -151,7 +151,7 @@
 
 use super::abstraction::*;
 #[cfg(feature = "imap")]
-use super::imap_client::{FetchItem, ImapClient, ImapError};
+use super::imap_client::{self, FetchItem, ImapError, Security};
 use super::tcp_unified::positive_limit;
 use crate::{
     email_server::{
@@ -350,6 +350,8 @@ pub struct EmailTransportImpl {
     /// a poll fetches only what arrived since and its cost does not grow with the mailbox.
     #[cfg_attr(not(feature = "imap"), allow(dead_code))]
     imap_cursor: StdMutex<ImapCursor>,
+    #[cfg(feature = "imap")]
+    imap_limits: ImapLimits,
     /// Real counter: incremented only where an IMAP-fetched body actually failed to parse as a
     /// `SecureMessage` (module docs).
     receive_failures: AtomicU64,
@@ -440,6 +442,8 @@ impl EmailTransportImpl {
             listener: StdMutex::new(listener),
             imap_seen_ids: StdMutex::new(SeenIds::new(SEEN_IDS_CAP)),
             imap_cursor: StdMutex::new(ImapCursor::default()),
+            #[cfg(feature = "imap")]
+            imap_limits: ImapLimits::default(),
             receive_failures: AtomicU64::new(0),
             messages_sent: AtomicU64::new(0),
             bytes_sent: AtomicU64::new(0),
@@ -800,7 +804,7 @@ impl Transport for EmailTransportImpl {
             average_latency_ms,
             // This transport holds no persistent connection or pool in any mode: the SMTP client
             // (`SmtpTransport::builder_dangerous(..).build()`, `send_message` above) and the IMAP
-            // session (`ImapClient::connect`, `receive_raw` below) are both constructed
+            // session (`imap_client::open`, `receive_raw` below) are both constructed
             // fresh per call. So `active_connections: 0` is an explicit, measured true count, not a
             // default standing in for one -- verified rather than left to `..Default::default()`,
             // since a correct value reached by accident is one refactor away from becoming wrong.
@@ -865,29 +869,36 @@ impl EmailTransportImpl {
     #[cfg(feature = "imap")]
     async fn poll_imap_inbox(&self, inbox: &mut RawInbox) -> Result<()> {
         let imap = &self.config.imap;
-        let addr = (imap.host.as_str(), imap.port);
-        let stream = tokio::net::TcpStream::connect(addr).await.map_err(|e| {
-            SynapseError::TransportError(format!(
-                "IMAP connect to {}:{} failed: {e}",
-                imap.host, imap.port
-            ))
-        })?;
-
+        let limits = self.imap_limits;
         let imap_failed = |what: &'static str| {
             move |e: ImapError| SynapseError::TransportError(format!("IMAP {what} failed: {e}"))
         };
-        let mut session = ImapClient::connect(stream)
-            .await
-            .map_err(imap_failed("greeting"))?;
-        session
-            .login(&imap.username, imap.password.expose())
-            .await
-            .map_err(imap_failed("login"))?;
-
-        let mailbox = session
-            .select("INBOX")
-            .await
-            .map_err(imap_failed("SELECT INBOX"))?;
+        let tls = native_tls::TlsConnector::new()
+            .map_err(|e| SynapseError::TransportError(format!("IMAP TLS setup failed: {e}")))?;
+        let setup = async {
+            let security = Security::new(imap.use_ssl, imap.port);
+            let mut session = imap_client::open(&imap.host, imap.port, security, tls)
+                .await
+                .map_err(imap_failed("connect"))?;
+            session
+                .login(&imap.username, imap.password.expose())
+                .await
+                .map_err(imap_failed("login"))?;
+            let mailbox = session
+                .select("INBOX")
+                .await
+                .map_err(imap_failed("SELECT INBOX"))?;
+            Ok::<_, SynapseError>((session, mailbox))
+        };
+        let (mut session, mailbox) =
+            tokio::time::timeout(limits.step, setup)
+                .await
+                .map_err(|_| {
+                    SynapseError::TransportError(format!(
+                        "IMAP connect to {}:{} timed out",
+                        imap.host, imap.port
+                    ))
+                })??;
 
         // Ask only for UIDs from the cursor on. A server that reports no UIDNEXT or UIDVALIDITY gets
         // the old whole-mailbox FETCH, de-duplicated below. A changed UIDVALIDITY means the old UIDs
@@ -903,31 +914,45 @@ impl EmailTransportImpl {
             }
             match mailbox.uid_next {
                 Some(uid_next) if uid_next <= cursor.next_uid => (true, None),
-                Some(_) => (false, Some(cursor.next_uid)),
+                // UIDs start at 1; the cursor is 0 until a first poll with UIDVALIDITY.
+                Some(_) => (false, Some(cursor.next_uid.max(1))),
                 None => (false, None),
             }
         };
         if nothing_new {
-            if let Err(e) = session.logout().await {
-                tracing::debug!("IMAP LOGOUT failed (non-fatal): {e}");
+            if let Err(e) = tokio::time::timeout(limits.step, session.logout()).await {
+                tracing::debug!("IMAP LOGOUT timed out (non-fatal): {e}");
             }
             return Ok(());
         }
         let mut highest_uid = 0u32;
         let mut delivered = 0usize;
+        let mut delivered_bytes = 0usize;
+        let mut over_budget = false;
         let mut broken = None;
 
         // No SEARCH support to ask for UNSEEN (module docs): fetch everything, de-dupe below.
-        session
-            .start_fetch(from_uid)
+        tokio::time::timeout(limits.step, session.start_fetch(from_uid))
             .await
+            .map_err(|_| SynapseError::TransportError("IMAP FETCH timed out".to_string()))?
             .map_err(imap_failed("FETCH"))?;
         {
             loop {
-                let item = match session.next_fetch().await {
-                    Ok(item) => item,
-                    Err(e) => {
+                // The rest waits for the next poll.
+                if delivered >= limits.messages || delivered_bytes >= limits.bytes {
+                    over_budget = true;
+                    break;
+                }
+                let item = match tokio::time::timeout(limits.step, session.next_fetch()).await {
+                    Ok(Ok(item)) => item,
+                    Ok(Err(e)) => {
                         broken = Some(imap_failed("FETCH")(e));
+                        break;
+                    }
+                    Err(_) => {
+                        broken = Some(SynapseError::TransportError(
+                            "IMAP FETCH timed out".to_string(),
+                        ));
                         break;
                     }
                 };
@@ -992,6 +1017,7 @@ impl EmailTransportImpl {
                     "imap".to_string(),
                 ));
                 delivered += 1;
+                delivered_bytes += body.len();
             }
         }
 
@@ -1009,8 +1035,9 @@ impl EmailTransportImpl {
             tracing::warn!("{e}; keeping the {delivered} messages read before it");
             return Ok(());
         }
-        if let Err(e) = session.logout().await {
-            tracing::debug!("IMAP LOGOUT failed (non-fatal): {e}");
+        // Mid-FETCH there is nothing to say LOGOUT into; dropping the connection ends the session.
+        if !over_budget && let Err(e) = tokio::time::timeout(limits.step, session.logout()).await {
+            tracing::debug!("IMAP LOGOUT timed out (non-fatal): {e}");
         }
         Ok(())
     }
@@ -1064,6 +1091,28 @@ impl SeenIds {
     }
 }
 
+/// What one IMAP poll may cost.
+#[cfg(feature = "imap")]
+#[derive(Clone, Copy)]
+struct ImapLimits {
+    /// The longest wait for the session to open, and for each response after it.
+    step: std::time::Duration,
+    /// A poll stops after delivering this many messages, or this many body bytes.
+    messages: usize,
+    bytes: usize,
+}
+
+#[cfg(feature = "imap")]
+impl Default for ImapLimits {
+    fn default() -> Self {
+        ImapLimits {
+            step: std::time::Duration::from_secs(60),
+            messages: 500,
+            bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+
 /// Where the last IMAP poll stopped (see `EmailTransportImpl::imap_cursor`).
 #[derive(Default)]
 #[cfg_attr(not(feature = "imap"), allow(dead_code))]
@@ -1113,6 +1162,121 @@ impl TransportFactory for EmailTransportFactory {
 #[cfg(test)]
 mod tests {
     use super::SeenIds;
+
+    /// A relay-out transport polling `127.0.0.1:port`, and the password it was given.
+    #[cfg(feature = "imap")]
+    async fn imap_transport(port: u16, use_ssl: bool) -> (super::EmailTransportImpl, String) {
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        let config = [
+            ("email_mode", "relay_out".to_string()),
+            ("imap_host", "127.0.0.1".to_string()),
+            ("imap_port", port.to_string()),
+            ("imap_username", "u".to_string()),
+            ("imap_password", password.clone()),
+            ("imap_use_ssl", use_ssl.to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let transport = super::EmailTransportImpl::new(&config).await.unwrap();
+        (transport, password)
+    }
+
+    /// With `use_ssl`, a server that speaks only plain text gets a TLS ClientHello and nothing
+    /// else: no LOGIN, no password, and the poll fails.
+    #[cfg(feature = "imap")]
+    #[tokio::test]
+    async fn use_ssl_never_sends_the_password_to_a_plain_server() {
+        use crate::transport::abstraction::{RawInbox, TransportReceive};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"* OK plain only\r\n").await.unwrap();
+            let mut got = vec![0u8; 4096];
+            let n = stream.read(&mut got).await.unwrap();
+            got.truncate(n);
+            got
+        });
+        let (mut transport, password) = imap_transport(port, true).await;
+        transport.imap_limits.step = std::time::Duration::from_secs(2);
+        let mut inbox = RawInbox::new();
+        assert!(transport.receive_raw(&mut inbox).await.is_err());
+        let got = server.await.unwrap();
+        assert_eq!(got.first(), Some(&0x16), "a TLS handshake record");
+        let text = String::from_utf8_lossy(&got);
+        assert!(!text.contains(&password) && !text.contains("LOGIN"));
+    }
+
+    #[cfg(feature = "imap")]
+    #[tokio::test]
+    async fn a_silent_server_does_not_hold_a_poll_forever() {
+        use crate::transport::abstraction::{RawInbox, TransportReceive};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (mut transport, _) = imap_transport(port, false).await;
+        transport.imap_limits.step = std::time::Duration::from_millis(200);
+        let mut inbox = RawInbox::new();
+        let poll = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            transport.receive_raw(&mut inbox),
+        )
+        .await;
+        assert!(matches!(poll, Ok(Err(_))), "the poll ends itself");
+        drop(listener);
+    }
+
+    /// Past the budget the rest of the mailbox waits: the cursor stops after what was delivered.
+    #[cfg(feature = "imap")]
+    #[tokio::test]
+    async fn a_poll_stops_at_its_budget() {
+        use crate::transport::abstraction::{RawInbox, TransportReceive};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let fetch: String = (1..=2)
+            .map(|uid| {
+                let message = crate::types::SecureMessage::new(
+                    "bob@a.test",
+                    "alice@a.test",
+                    b"m".to_vec(),
+                    crate::types::SecurityLevel::Public,
+                );
+                let body = format!(
+                    "Content-Type: text/plain\r\n\r\n{}",
+                    serde_json::to_string(&message).unwrap()
+                );
+                format!(
+                    "* {uid} FETCH (UID {uid} RFC822 {{{}}}\r\n{body})\r\n",
+                    body.len()
+                )
+            })
+            .collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            for reply in [
+                "* OK hi\r\n".to_string(),
+                "A0001 OK\r\n".to_string(),
+                "* OK [UIDVALIDITY 1] v\r\n* OK [UIDNEXT 3] n\r\nA0002 OK\r\n".to_string(),
+                format!("{fetch}A0003 OK\r\n"),
+            ] {
+                stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+            }
+        });
+        let (mut transport, _) = imap_transport(port, false).await;
+        transport.imap_limits.messages = 1;
+        let mut inbox = RawInbox::new();
+        transport.receive_raw(&mut inbox).await.expect("poll");
+        assert_eq!(inbox.drain().len(), 1);
+        assert_eq!(transport.imap_cursor.lock().unwrap().next_uid, 2);
+    }
 
     /// A FETCH that dies after a message was read must hand that message over: the router drops the
     /// whole inbox on an error, and the id is already remembered as delivered.
