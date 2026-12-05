@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! The instant type of the public API: a [`jiff::Timestamp`] whose text is fixed here.
 //!
 //! The text of an instant is part of the wire format, of stored records and of signed bytes, and it
