@@ -11,9 +11,7 @@ ignore = [
     # never waive the check. Renewed 2026-11-21 (pm-platform cluster disposition, as auth-framework does):
     # what keeps chrono in the lock is third-party (`cargo tree --workspace --all-features -i chrono`), so
     # moving our own code (row 57, done) does not clear it (ROADMAP row 52).
-    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; our own crates no longer use it; kept in the lock by async-imap 0.12.0 and persistant-sqlx 0.18.x; expiry 2027-01-16, renewed once (PM, CireSnave 2026-12-04, board 553 A); migration row synapse ROADMAP row 58 due 2027-01-08" },
-    # pin-utils is unmaintained, pulled in by async-imap (`cargo tree --workspace --all-features -i pin-utils`); no vulnerability, no fix.
-    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained, transitive via async-imap; expiry 2027-01-16, renewed once (CireSnave 2026-12-04, board 555 A); replacement is ROADMAP row 59 due 2027-01-08" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; our own crates no longer use it; kept in the lock by persistant-sqlx 0.18.x; expiry 2027-01-16, renewed once (PM, CireSnave 2026-12-04, board 553 A); migration row synapse ROADMAP row 58 due 2027-01-08" },
 ]
 
 [licenses]
