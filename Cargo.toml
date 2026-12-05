@@ -101,13 +101,6 @@ futures-util = { version = "0.3", optional = true }
 # System monitoring - optional
 
 # Email protocols
-# Optional, behind the `imap` feature, which is OFF by default (synapse#318): async-imap 0.12.0 (the
-# newest release) pulls pin-utils 0.1.1, flagged unmaintained (RUSTSEC-2026-0441), and cargo-deny
-# fails every dependent that carries it. The email transport still compiles without it; only the
-# RelayOut/External IMAP-polling receive needs it, and without the feature it answers a typed error.
-# `default-features = false` + `runtime-tokio`: this crate is built on tokio throughout, never
-# async-std (async-imap's own default runtime).
-async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"], optional = true }
 # `tokio1` with lettre's default `native-tls` is a compile_error unless `tokio1-native-tls` is on too.
 lettre = { version = "0.11", features = ["tokio1-native-tls"], optional = true }
 mail-parser = { version = "1.0", optional = true }
@@ -367,8 +360,8 @@ nat_traversal = [
 ]
 
 # IMAP-polling receive for the email transport's RelayOut/External modes (synapse#318). Off by
-# default: it brings async-imap and, through it, the unmaintained pin-utils.
-imap = ["dep:async-imap"]
+# default.
+imap = []
 
 # Email feature (the SMTP/IMAP transport and server). OPT-IN outside `native`: `native-base` (what
 # `synapsed-client` and agentlife take) does not carry it, so a consumer that never sends mail ships no
