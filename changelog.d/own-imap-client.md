@@ -11,3 +11,10 @@ before it is sent. As before, the connection is plain TCP.
 **What a user must do.** Nothing, unless one mailbox message is larger than 64 MiB.
 
 `chrono` stays in the workspace lock through `sqlx` only.
+
+**The `deny.toml` ignore for `chrono` is renewed once, to 2027-01-16.** RUSTSEC-2026-0543: `persistant-sqlx` is what still holds `chrono` (ROADMAP row 58, due 2027-01-08). The
+`pin-utils` ignore (RUSTSEC-2026-0441) is removed, because nothing depends on it any more.
+
+**Fixed: keystore file replacement retries while Windows holds the target open.** On Windows, replacing a certificate or grants file could fail with `PermissionDenied` while another
+loader had the old file open. The rename is now retried, on that error and on Windows only, for a little
+over half a second. A deterministic test holds the target open and checks that the replacement waits.

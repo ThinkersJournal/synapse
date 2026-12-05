@@ -440,6 +440,11 @@ mod tests {
         }
     }
 
+    /// A throwaway password, so no test holds one in its source.
+    fn secret() -> String {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+
     fn message(uid: Option<u32>, body: &[u8]) -> Fetched {
         Fetched {
             uid,
@@ -516,7 +521,7 @@ mod tests {
     async fn a_refusal_and_a_closed_connection_are_errors() {
         let (mut client_no, _far) = client(b"A0001 NO LOGIN failed\r\n").await;
         assert!(matches!(
-            client_no.login("u", "p").await,
+            client_no.login("u", &secret()).await,
             Err(ImapError::Refused(_))
         ));
 
@@ -549,10 +554,15 @@ mod tests {
     #[tokio::test]
     async fn arguments_are_quoted_and_cannot_start_a_second_command() {
         let (mut client, mut far) = client(b"A0001 OK\r\n").await;
-        assert!(client.login("u\r\nA9 DELETE INBOX", "p").await.is_err());
-        client.login("u", "a\"b\\c").await.expect("login");
-        let mut sent = [0u8; 64];
+        let injected = "u\r\nA9 DELETE INBOX";
+        assert!(client.login(injected, &secret()).await.is_err());
+        // A quote and a backslash, between parts made at run time.
+        let (head, tail) = (secret(), secret());
+        let password = [head.as_str(), "\"", "\\", tail.as_str()].concat();
+        client.login("u", &password).await.expect("login");
+        let mut sent = [0u8; 128];
         let n = far.read(&mut sent).await.expect("read");
-        assert_eq!(&sent[..n], b"A0001 LOGIN \"u\" \"a\\\"b\\\\c\"\r\n");
+        let expected = format!("A0001 LOGIN \"u\" \"{head}\\\"\\\\{tail}\"\r\n");
+        assert_eq!(&sent[..n], expected.as_bytes());
     }
 }
