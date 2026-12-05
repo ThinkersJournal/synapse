@@ -2,8 +2,9 @@
 //! The part of an IMAP4rev1 (RFC 3501) client the email transport's polling receive uses: LOGIN,
 //! SELECT, FETCH, UID FETCH and LOGOUT (ROADMAP row 59).
 //!
-//! One command is outstanding at a time. The server is not trusted: a line, a literal and a whole
-//! response each have a size limit, and exceeding one ends the session with an error.
+//! One command is outstanding at a time. The server is not trusted: a line and a whole response each
+//! have a size limit. A literal that would pass the response limit is read and thrown away, and reads
+//! as `NIL`; a longer line, or more thrown away than [`MAX_DRAIN`], ends the session with an error.
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
@@ -11,6 +12,8 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 const MAX_LINE: usize = 64 * 1024;
 /// Most bytes one response may hold, literals included.
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
+/// Most literal bytes one response may have thrown away.
+const MAX_DRAIN: usize = 1024 * 1024 * 1024;
 /// Deepest parenthesis nesting accepted in a FETCH value.
 const MAX_DEPTH: usize = 32;
 
@@ -184,6 +187,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapClient<S> {
     async fn read_response(&mut self) -> Result<Vec<u8>, ImapError> {
         let mut response = Vec::new();
         let mut text = 0;
+        let mut drained = 0;
         loop {
             let start = response.len();
             let limit = (MAX_LINE - text) as u64;
@@ -201,19 +205,56 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapClient<S> {
                 ));
             }
             text += response.len() - start;
-            let Some(length) = announced_literal(&response[start..]) else {
+            let literal = if carries_literals(&response) {
+                announced_literal(&response[start..])
+            } else {
+                None
+            };
+            let Some(length) = literal else {
                 return Ok(response);
             };
             if length > MAX_RESPONSE.saturating_sub(response.len()) {
-                return Err(ImapError::Protocol(format!(
-                    "literal of {length} bytes is over the limit"
-                )));
+                if length > MAX_DRAIN - drained {
+                    return Err(ImapError::Protocol(format!(
+                        "literal of {length} bytes is over the limit"
+                    )));
+                }
+                drained += length;
+                self.discard(length).await?;
+                tracing::warn!("IMAP literal of {length} bytes is too large and was skipped");
+                if let Some(open) = response.iter().rposition(|&b| b == b'{') {
+                    response.truncate(open);
+                    response.extend_from_slice(b"NIL");
+                }
+                continue;
             }
             let from = response.len();
             response.resize(from + length, 0);
             self.stream.read_exact(&mut response[from..]).await?;
         }
     }
+
+    /// Reads `length` bytes and keeps none of them.
+    async fn discard(&mut self, length: usize) -> Result<(), ImapError> {
+        let mut rest = (&mut self.stream).take(length as u64);
+        let read =
+            tokio::io::copy_buf(&mut BufReader::new(&mut rest), &mut tokio::io::sink()).await?;
+        if read != length as u64 {
+            return Err(ImapError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        Ok(())
+    }
+}
+
+/// Only untagged data announces literals. The text of a status response (`OK`, `NO`, `BAD`, `BYE`,
+/// `PREAUTH`), of a tagged completion and of a continuation request is free text that may well end
+/// in `{5}`.
+fn carries_literals(response: &[u8]) -> bool {
+    response.strip_prefix(b"* ").is_some_and(|rest| {
+        ![&b"OK"[..], b"NO", b"BAD", b"BYE", b"PREAUTH"]
+            .iter()
+            .any(|status| starts_with_word(rest, status))
+    })
 }
 
 /// The length `n` of a line ending `{n}\r\n`. A number too big for `usize` reads as `usize::MAX`.
@@ -368,6 +409,19 @@ impl<'a> Cursor<'a> {
         self.take(n)
     }
 
+    /// A value atom. `[` is an ordinary byte here: only a data item name has sections.
+    fn atom(&mut self) -> Result<&'a [u8], String> {
+        let n = self
+            .rest
+            .iter()
+            .position(|&b| matches!(b, b' ' | b'(' | b')' | b'\r'))
+            .unwrap_or(self.rest.len());
+        if n == 0 {
+            return Err("expected a value".to_string());
+        }
+        self.take(n)
+    }
+
     /// The bytes of an atom, quoted string or literal; `None` for `NIL` and for a list, whose
     /// contents are checked and dropped.
     fn value(&mut self, depth: usize) -> Result<Option<Vec<u8>>, String> {
@@ -408,7 +462,7 @@ impl<'a> Cursor<'a> {
             }
             return Ok(Some(self.take(length)?.to_vec()));
         }
-        let atom = self.name()?;
+        let atom = self.atom()?;
         Ok((!atom.eq_ignore_ascii_case(b"NIL")).then(|| atom.to_vec()))
     }
 }
@@ -539,7 +593,7 @@ mod tests {
     async fn the_server_cannot_make_the_client_buffer_without_limit() {
         for script in [
             b"* 1 FETCH (RFC822 {99999999999999999999999}\r\n".to_vec(),
-            format!("* 1 FETCH (RFC822 {{{}}}\r\n", MAX_RESPONSE + 1).into_bytes(),
+            format!("* 1 FETCH (RFC822 {{{}}}\r\n", MAX_DRAIN + 1).into_bytes(),
             vec![b'a'; MAX_LINE + 1],
         ] {
             let (mut client, _far) = client(&script).await;
@@ -549,6 +603,53 @@ mod tests {
                 Err(ImapError::Protocol(what)) if what.contains("limit") || what.contains("too long")
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn an_oversized_literal_is_skipped_and_its_uid_still_read() {
+        let (near, mut far) = tokio::io::duplex(1 << 16);
+        let feed = tokio::spawn(async move {
+            let length = MAX_RESPONSE + 1;
+            let head = format!("* OK ready\r\n* 1 FETCH (RFC822 {{{length}}}\r\n");
+            far.write_all(head.as_bytes()).await.expect("head");
+            far.write_all(&vec![b'a'; length]).await.expect("body");
+            far.write_all(b" UID 5)\r\n* 2 FETCH (UID 6 RFC822 {2}\r\nhi)\r\nA0001 OK\r\n")
+                .await
+                .expect("tail");
+            far
+        });
+        let mut client = ImapClient::connect(near).await.expect("connect");
+        client.start_fetch(None).await.expect("fetch");
+        assert!(matches!(
+            client.next_fetch().await,
+            Ok(FetchItem::Message(Fetched {
+                uid: Some(5),
+                body: None
+            }))
+        ));
+        assert!(matches!(
+            client.next_fetch().await,
+            Ok(FetchItem::Message(Fetched { uid: Some(6), .. }))
+        ));
+        assert!(matches!(client.next_fetch().await, Ok(FetchItem::Done)));
+        feed.await.expect("feed");
+    }
+
+    #[tokio::test]
+    async fn status_text_ending_in_braces_announces_no_literal() {
+        let (mut client, _far) = client(b"* OK still here {5}\r\nA0001 NO quota {7}\r\n").await;
+        client.start_fetch(None).await.expect("fetch");
+        let wait = std::time::Duration::from_secs(5);
+        assert!(matches!(
+            tokio::time::timeout(wait, client.next_fetch()).await,
+            Ok(Err(ImapError::Refused(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_bracket_in_a_value_atom_does_not_swallow_the_response() {
+        let got = items(b"* 1 FETCH (FLAGS (foo[) UID 4 RFC822 {2}\r\nhi)\r\nA0001 OK\r\n").await;
+        assert_eq!(got, vec![message(Some(4), b"hi")]);
     }
 
     #[tokio::test]

@@ -5,10 +5,12 @@ client inside `synapse`, so `async-imap` and `pin-utils` (RUSTSEC-2026-0441) lea
 adds no dependency, and a dependent that turned it on no longer needs the advisory ignore.
 
 The server is not trusted: a line is limited to 64 KiB and one response, literals included, to 64 MiB;
-past either the poll fails with a `TransportError`. A user name or password holding CR, LF or NUL is refused
+a longer line fails the poll with a `TransportError`, and a
+message over the response limit is read, thrown away and skipped (more than 1 GiB of it fails the poll). A fetch that
+fails after some messages were read hands those over. A user name or password holding CR, LF or NUL is refused
 before it is sent. As before, the connection is plain TCP.
 
-**What a user must do.** Nothing, unless one mailbox message is larger than 64 MiB.
+**What a user must do.** Nothing. A mailbox message larger than 64 MiB is skipped with a warning.
 
 `chrono` stays in the workspace lock through `sqlx` only.
 

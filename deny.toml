@@ -8,9 +8,8 @@ all-features = true
 version = 2
 ignore = [
     # chrono is unmaintained; pm-platform ruling 2026-11-17: ignore with a reason and an expiry,
-    # never waive the check. Renewed 2026-11-21 (pm-platform cluster disposition, as auth-framework does):
-    # what keeps chrono in the lock is third-party (`cargo tree --workspace --all-features -i chrono`), so
-    # moving our own code (row 57, done) does not clear it (ROADMAP row 52).
+    # never waive the check. Our own crates no longer use it (row 57); a third-party dependency keeps
+    # it in the lock (`cargo tree --workspace --all-features -i chrono`; ROADMAP row 58).
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; our own crates no longer use it; kept in the lock by persistant-sqlx 0.18.x; expiry 2027-01-16, renewed once (PM, CireSnave 2026-12-04, board 553 A); migration row synapse ROADMAP row 58 due 2027-01-08" },
 ]
 

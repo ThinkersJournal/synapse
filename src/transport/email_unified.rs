@@ -914,6 +914,8 @@ impl EmailTransportImpl {
             return Ok(());
         }
         let mut highest_uid = 0u32;
+        let mut delivered = 0usize;
+        let mut broken = None;
 
         // No SEARCH support to ask for UNSEEN (module docs): fetch everything, de-dupe below.
         session
@@ -922,7 +924,14 @@ impl EmailTransportImpl {
             .map_err(imap_failed("FETCH"))?;
         {
             loop {
-                let fetch = match session.next_fetch().await.map_err(imap_failed("FETCH"))? {
+                let item = match session.next_fetch().await {
+                    Ok(item) => item,
+                    Err(e) => {
+                        broken = Some(imap_failed("FETCH")(e));
+                        break;
+                    }
+                };
+                let fetch = match item {
                     FetchItem::Message(fetch) => fetch,
                     FetchItem::Unreadable(e) => {
                         self.receive_failures.fetch_add(1, Ordering::Relaxed);
@@ -982,12 +991,23 @@ impl EmailTransportImpl {
                     TransportType::Email,
                     "imap".to_string(),
                 ));
+                delivered += 1;
             }
         }
 
         if highest_uid > 0 {
             let mut cursor = self.imap_cursor.lock().unwrap();
-            cursor.next_uid = cursor.next_uid.max(highest_uid + 1);
+            cursor.next_uid = cursor.next_uid.max(highest_uid.saturating_add(1));
+        }
+        // A caller drops the whole inbox on an error, and what was read is already remembered as
+        // delivered: with something to hand over, report the failure and succeed.
+        if let Some(e) = broken {
+            if delivered == 0 {
+                return Err(e);
+            }
+            self.receive_failures.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!("{e}; keeping the {delivered} messages read before it");
+            return Ok(());
         }
         if let Err(e) = session.logout().await {
             tracing::debug!("IMAP LOGOUT failed (non-fatal): {e}");
@@ -1093,6 +1113,62 @@ impl TransportFactory for EmailTransportFactory {
 #[cfg(test)]
 mod tests {
     use super::SeenIds;
+
+    /// A FETCH that dies after a message was read must hand that message over: the router drops the
+    /// whole inbox on an error, and the id is already remembered as delivered.
+    #[cfg(feature = "imap")]
+    #[tokio::test]
+    async fn a_fetch_that_fails_midway_keeps_what_it_already_read() {
+        use super::EmailTransportImpl;
+        use crate::transport::abstraction::{RawInbox, TransportReceive};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let message = crate::types::SecureMessage::new(
+            "bob@a.test",
+            "alice@a.test",
+            b"kept".to_vec(),
+            crate::types::SecurityLevel::Public,
+        );
+        let body = format!(
+            "Content-Type: text/plain\r\n\r\n{}",
+            serde_json::to_string(&message).unwrap()
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let fetch = format!(
+                "* 1 FETCH (UID 1 RFC822 {{{}}}\r\n{body})\r\nA0003 NO gone\r\n",
+                body.len()
+            );
+            for reply in [
+                "* OK hi\r\n".to_string(),
+                "A0001 OK\r\n".to_string(),
+                "* OK [UIDVALIDITY 1] v\r\n* OK [UIDNEXT 3] n\r\nA0002 OK\r\n".to_string(),
+                fetch,
+            ] {
+                stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+            }
+        });
+        let config = [
+            ("email_mode", "relay_out".to_string()),
+            ("imap_host", "127.0.0.1".to_string()),
+            ("imap_port", port.to_string()),
+            ("imap_username", "u".to_string()),
+            ("imap_password", uuid::Uuid::new_v4().simple().to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let transport = EmailTransportImpl::new(&config).await.unwrap();
+        let mut inbox = RawInbox::new();
+        transport.receive_raw(&mut inbox).await.expect("poll");
+        assert_eq!(inbox.drain().len(), 1);
+        assert_eq!(transport.imap_cursor.lock().unwrap().next_uid, 2);
+    }
 
     #[test]
     fn the_seen_set_is_bounded_and_forgets_the_oldest_first() {
