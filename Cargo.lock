@@ -407,9 +407,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "capant"
-version = "0.1.0"
+version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a276d9a8a4688e5689b3e232555476930e3ff4cef61bb358028de5504e0778f"
+checksum = "827fe0d881929cd8a9a167ac631c04d2634a2768ae486f0ae1d79acbbb3660e0"
 
 [[package]]
 name = "cast"
@@ -2528,9 +2528,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "persistant"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6af6499d02dbc7857781f6c3014658fe37688048ba5f24e1c140bbe7b6d031d7"
+checksum = "d4b2693b427bc59a87adb98f072998e22cb4f60b43c60f76f10ce5558797c9fd"
 dependencies = [
  "futures-util",
  "opendal",
@@ -2547,18 +2547,18 @@ dependencies = [
 
 [[package]]
 name = "persistant-blob"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "258569d7454b6a757d6a9fd6becf6f693d3b0c8d532bbdd0ecce82587a582ab6"
+checksum = "62ab54c07d4dfd7b2afe9c5d935a906bb5d461f855b4e702645b5de393518edc"
 dependencies = [
  "persistant-core",
 ]
 
 [[package]]
 name = "persistant-core"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "119c1f75981a816882f3dfdabceca6b08469c20ac78cbc5244a5ec2465d9f75b"
+checksum = "ea8e634aadda31ecf7022be24f4daee2901d7bd090d03956583ca4b1f23186db"
 dependencies = [
  "capant",
  "windows-sys 0.61.2",
@@ -2566,9 +2566,9 @@ dependencies = [
 
 [[package]]
 name = "persistant-kv"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e4a1232e22251f210a97d2944d4d857aba629d44b3bd4dc096c15661596caff"
+checksum = "b1f3c4df0185e1ee12bd805cf4cd30783f84fbb01df460111005bc9b58be0ba6"
 dependencies = [
  "persistant-blob",
  "persistant-core",
@@ -2579,9 +2579,9 @@ dependencies = [
 
 [[package]]
 name = "persistant-opendal"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23149486e9b5eeed4046cf25b2dba121ea2cb184804a0abb15ebd63a87e4e44f"
+checksum = "8c15c5b412885e347fa4fb46c1cc56abb5ccbb3bcdc849b79d50fe647dad0f36"
 dependencies = [
  "futures-util",
  "opendal",
@@ -2592,9 +2592,9 @@ dependencies = [
 
 [[package]]
 name = "persistant-relational"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed7b437779edd549c4b7b425d2219c3de38300fcac19a332eef308b1e2152e43"
+checksum = "d6f9192a3ef28705286369d58e3b201a67d4f4663c56e8beaf6c1f79947414cb"
 dependencies = [
  "persistant-core",
  "unisql-core",
@@ -2602,13 +2602,13 @@ dependencies = [
 
 [[package]]
 name = "persistant-sqlx"
-version = "0.18.30"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3f7b40bc3eefd3b2af7938393652c2c738cdadb476445b150a2c464336681f8"
+checksum = "4b87e63e2e9ec49c93b2ad8cd98a0270c5946578d030707a0770df89902dc1b7"
 dependencies = [
  "bytes",
- "chrono",
  "futures-core",
+ "jiff 1.1.0",
  "persistant-core",
  "persistant-relational",
  "sqlx",
@@ -3639,7 +3639,6 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cfg-if",
- "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -3714,7 +3713,6 @@ dependencies = [
  "bitflags",
  "byteorder",
  "bytes",
- "chrono",
  "crc",
  "digest",
  "dotenvy",
@@ -3742,7 +3740,6 @@ dependencies = [
  "base64 0.22.1",
  "bitflags",
  "byteorder",
- "chrono",
  "crc",
  "dotenvy",
  "etcetera",
@@ -3775,7 +3772,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
  "atoi",
- "chrono",
  "flume",
  "form_urlencoded",
  "futures-channel",
@@ -4567,9 +4563,9 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "unisql"
-version = "0.27.15"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "371f184c17f9089ebfdad3f69b6f09a0bbdfce7ad0a0212212c54f5c5f750574"
+checksum = "0e5177ece2b651abf03395ae094a7129579ec0a2a67c5eab846eb8c3c836752c"
 dependencies = [
  "unisql-core",
  "unisql-dialect-mysql",
@@ -4580,9 +4576,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-core"
-version = "0.27.15"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "739b33705a0c662c929b43156d189129c3af79f27401963ec2575849d3ba27f3"
+checksum = "afc096fb20dc5fd99f2b61c680e412e01a107e7c36c88e490c4a79a90899db3d"
 dependencies = [
  "serde",
  "serde_json",
@@ -4590,9 +4586,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-dialect-mysql"
-version = "0.27.15"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9dad1b7d76a57e73e8b5669e9418ec76a3c8d24c705e67e2d23dad3cd24a9376"
+checksum = "d2d3262802b47603fd02ed2b22813136b2e1591bf1f167ae6825ed4a8a08d7bd"
 dependencies = [
  "unisql-core",
  "unisql-sqlparser-adapter",
@@ -4600,9 +4596,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-dialect-postgres"
-version = "0.27.15"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "741f56b8665fee759bc9e953610d9d39d01538c5d98b2d39a0169aca4d8aad8b"
+checksum = "a6ba76b63d86760362f03b2eb228eff749d688c34abd8111e0b3c1f1e68ad0b9"
 dependencies = [
  "unisql-core",
  "unisql-sqlparser-adapter",
@@ -4610,9 +4606,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-dialect-sqlite"
-version = "0.27.15"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7842325ac16557aba834ca7312acb4d0bab772ee1099b4a7f242fb05f2333255"
+checksum = "3af95cfe8c0e46306e4aaf1feb9a88ab463422d261873d37c274a87408164541"
 dependencies = [
  "unisql-core",
  "unisql-sqlparser-adapter",
@@ -4620,9 +4616,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-sqlparser-adapter"
-version = "0.27.15"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d92e879d9905aa9078e9a5357e9f7442a9c31de64728269263a6a23906187f6e"
+checksum = "87e128dafcbb1fe52a309ff128c87c7029710fc53593e7ce4dd98db70ccedbae"
 dependencies = [
  "sqlparser",
  "unisql-core",
