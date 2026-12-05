@@ -1,6 +1,14 @@
-Security: IMAP receive now honours `imap_use_ssl`; releases rc.77 to rc.280 sent the password in plain text
+Security, Breaking: server stores require TLS by default; IMAP receive honours `imap_use_ssl`
 
-In `synapse` 6.0.0-rc.77 through 6.0.0-rc.280, the email transport's IMAP receive (modes `relay_out` and
+**Server stores.** `synapse-mailbox-persistant` 6.0.0-rc.266 to 6.0.0-rc.280 opened PostgreSQL and MySQL through `persistant` 0.16
+(rc.266) or 0.18 (rc.269 to rc.280) without a TLS policy: a connection URL without `sslmode` fell back to plain
+text if the server offered none (checked by running `main` at rc.280, with `persistant-sqlx` 0.18.30, against
+PostgreSQL; MySQL and rc.266 by reading the source, not run). `persistant` 0.21.0 requires TLS for such URLs: add
+`?sslmode=disable` to a URL for a server without TLS (MySQL: `?ssl-mode=DISABLED`). TLS certificates are not
+verified by that default; use `sslmode=verify-full` (MySQL: `ssl-mode=VERIFY_IDENTITY`) over an untrusted network.
+The CI PostgreSQL test URL now carries `sslmode=disable`.
+
+**IMAP receive.** In `synapse` 6.0.0-rc.77 through 6.0.0-rc.280, the email transport's IMAP receive (modes `relay_out` and
 `external`) sent the user name and password in plain text on both port 143 and port 993, whatever
 `imap_use_ssl` said. On 993 it did not even wait for the server to speak first.
 
