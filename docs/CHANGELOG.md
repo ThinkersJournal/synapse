@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.283): synapsed checks its listen address when it loads settings
+
+`listen.addr` (`SYNAPSE_ADDR` or `synapsed.toml`) now goes through ConfigurAnt's `ports` module (`configurant`
+0.8.15). A value such as `7920`, `localhost:` or `127.0.0.1:99999` is refused at load with an error naming the key.
+Port 0 stays accepted. Test: `a_bad_listen_address_is_refused_at_load_naming_the_key`.
+
+The lock moves `pin-project-lite` from the yanked 0.2.18 to 0.2.19. ROADMAP row 63 records the missing Windows CI job.
+
 ### Security, Breaking (rc.282): server stores require TLS by default; IMAP receive honours `imap_use_ssl`
 
 **Server stores.** synapse-mailbox-persistant 6.0.0-rc.266 and rc.269 to rc.280 opened PostgreSQL and MySQL through persistant 0.16 or 0.18 without a TLS policy: a connection URL without sslmode fell back to plain text if the server offered none. Checked by running this repository's main (persistant 0.18.30) against a PostgreSQL 16 server with TLS off, where it connected in plain text; the published versions and MySQL were read from the source, not run. persistant 0.21.0 requires TLS for such URLs: add ?sslmode=disable for a server without TLS. That default does not verify the server's certificate; use sslmode=verify-full over an untrusted network. Other machines' configurations were not checked.
