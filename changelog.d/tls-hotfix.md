@@ -18,7 +18,7 @@ in their published source, not run. 0.1.0 and 1.1.0 have no IMAP receive.
 Upgrade, and set `imap_use_ssl` to `true`: port 143 then requires STARTTLS, every other port uses TLS from
 the first byte, the server certificate is checked against the system's roots, and nothing falls back to
 plain text. With `imap_use_ssl` false, which is the default of the string configuration map, the connection
-is still plain TCP.
+is still plain TCP, so the user name and password are sent in plain text: set it to true.
 
 Also: an IMAP poll now times out on a server that stops answering (60 s per step), stops after 500 delivered
 messages or 128 MiB and takes the rest next time, and `TransportManager::receive_messages` no longer holds
