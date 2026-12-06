@@ -40,6 +40,8 @@ pub mod http_unified;
 // Consolidated TCP implementation - using tcp_unified as primary
 #[cfg(all(feature = "email", not(target_arch = "wasm32")))]
 pub mod email_unified; // Real SMTP send / SynapseSmtpServer receive (Direct mode)
+#[cfg(all(feature = "email", feature = "imap", not(target_arch = "wasm32")))]
+mod imap_client; // The IMAP commands email_unified's polling receive uses
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mdns_enhanced;
 #[cfg(not(target_arch = "wasm32"))]

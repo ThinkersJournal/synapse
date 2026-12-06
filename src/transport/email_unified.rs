@@ -50,7 +50,7 @@
 //! run an inbound listener (`start` is a no-op; no `SynapseSmtpServer` is ever constructed), so
 //! `send_message` relays through the configured `smtp_host`/`smtp_port` smart host instead of
 //! dialing `target.address` directly, and `receive_raw` polls the configured
-//! `imap_host`/`imap_port` mailbox over `async-imap` instead of draining an owned store. They
+//! `imap_host`/`imap_port` mailbox with [`super::imap_client`] instead of draining an owned store. They
 //! differ only in *why* a direct listener isn't available (`RelayOnly` vs `ExternalProvider`,
 //! from [`ServerRecommendation`]), which changes nothing about how this transport behaves.
 //!
@@ -150,6 +150,8 @@
 //! by every command it reads, not introduced or closed by this task.
 
 use super::abstraction::*;
+#[cfg(feature = "imap")]
+use super::imap_client::{FetchItem, ImapClient, ImapError};
 use super::tcp_unified::positive_limit;
 use crate::{
     email_server::{
@@ -160,8 +162,6 @@ use crate::{
     types::{EmailConfig, ImapConfig, SecureMessage, SmtpConfig},
 };
 use async_trait::async_trait;
-#[cfg(feature = "imap")]
-use futures::StreamExt;
 use lettre::{
     SmtpTransport, Transport as LettreTransport,
     message::{Mailbox, Message, SinglePart, header},
@@ -800,7 +800,7 @@ impl Transport for EmailTransportImpl {
             average_latency_ms,
             // This transport holds no persistent connection or pool in any mode: the SMTP client
             // (`SmtpTransport::builder_dangerous(..).build()`, `send_message` above) and the IMAP
-            // session (`async_imap::Client::new(stream)`, `receive_raw` below) are both constructed
+            // session (`ImapClient::connect`, `receive_raw` below) are both constructed
             // fresh per call. So `active_connections: 0` is an explicit, measured true count, not a
             // default standing in for one -- verified rather than left to `..Default::default()`,
             // since a correct value reached by accident is one refactor away from becoming wrong.
@@ -873,18 +873,21 @@ impl EmailTransportImpl {
             ))
         })?;
 
-        let client = async_imap::Client::new(stream);
-        let mut session = client
+        let imap_failed = |what: &'static str| {
+            move |e: ImapError| SynapseError::TransportError(format!("IMAP {what} failed: {e}"))
+        };
+        let mut session = ImapClient::connect(stream)
+            .await
+            .map_err(imap_failed("greeting"))?;
+        session
             .login(&imap.username, imap.password.expose())
             .await
-            .map_err(|(e, _client)| {
-                SynapseError::TransportError(format!("IMAP login failed: {e}"))
-            })?;
+            .map_err(imap_failed("login"))?;
 
         let mailbox = session
             .select("INBOX")
             .await
-            .map_err(|e| SynapseError::TransportError(format!("IMAP SELECT INBOX failed: {e}")))?;
+            .map_err(imap_failed("SELECT INBOX"))?;
 
         // Ask only for UIDs from the cursor on. A server that reports no UIDNEXT or UIDVALIDITY gets
         // the old whole-mailbox FETCH, de-duplicated below. A changed UIDVALIDITY means the old UIDs
@@ -911,38 +914,31 @@ impl EmailTransportImpl {
             return Ok(());
         }
         let mut highest_uid = 0u32;
+        let mut delivered = 0usize;
+        let mut broken = None;
 
         // No SEARCH support to ask for UNSEEN (module docs): fetch everything, de-dupe below.
-        // Scoped in its own block so the mutable borrow `fetch_stream` holds on `session` (via
-        // `std::pin::pin!`'s hidden local, which otherwise lives to the end of this function) ends
-        // before `session.logout()` below needs its own `&mut session`.
+        session
+            .start_fetch(from_uid)
+            .await
+            .map_err(imap_failed("FETCH"))?;
         {
-            type FetchResult =
-                std::result::Result<async_imap::types::Fetch, async_imap::error::Error>;
-            let fetch_failed = |e: async_imap::error::Error| {
-                SynapseError::TransportError(format!("IMAP FETCH failed: {e}"))
-            };
-            let fetch_stream: std::pin::Pin<
-                Box<dyn futures_util::Stream<Item = FetchResult> + Send + '_>,
-            > = match from_uid {
-                Some(uid) => Box::pin(
-                    session
-                        .uid_fetch(format!("{uid}:*"), "(UID RFC822)")
-                        .await
-                        .map_err(fetch_failed)?,
-                ),
-                None => Box::pin(session.fetch("1:*", "RFC822").await.map_err(fetch_failed)?),
-            };
-            let mut fetch_stream = std::pin::pin!(fetch_stream);
-
-            while let Some(fetch_result) = fetch_stream.next().await {
-                let fetch = match fetch_result {
-                    Ok(fetch) => fetch,
+            loop {
+                let item = match session.next_fetch().await {
+                    Ok(item) => item,
                     Err(e) => {
+                        broken = Some(imap_failed("FETCH")(e));
+                        break;
+                    }
+                };
+                let fetch = match item {
+                    FetchItem::Message(fetch) => fetch,
+                    FetchItem::Unreadable(e) => {
                         self.receive_failures.fetch_add(1, Ordering::Relaxed);
                         tracing::warn!("IMAP FETCH response did not parse: {e}");
                         continue;
                     }
+                    FetchItem::Done => break,
                 };
                 // `n:*` always names the last message, even when it is older than `n`.
                 if let (Some(from), Some(uid)) = (from_uid, fetch.uid) {
@@ -951,7 +947,7 @@ impl EmailTransportImpl {
                     }
                     highest_uid = highest_uid.max(uid);
                 }
-                let Some(raw) = fetch.body() else {
+                let Some(raw) = fetch.body.as_deref() else {
                     continue;
                 };
 
@@ -995,12 +991,23 @@ impl EmailTransportImpl {
                     TransportType::Email,
                     "imap".to_string(),
                 ));
+                delivered += 1;
             }
         }
 
         if highest_uid > 0 {
             let mut cursor = self.imap_cursor.lock().unwrap();
-            cursor.next_uid = cursor.next_uid.max(highest_uid + 1);
+            cursor.next_uid = cursor.next_uid.max(highest_uid.saturating_add(1));
+        }
+        // A caller drops the whole inbox on an error, and what was read is already remembered as
+        // delivered: with something to hand over, report the failure and succeed.
+        if let Some(e) = broken {
+            if delivered == 0 {
+                return Err(e);
+            }
+            self.receive_failures.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!("{e}; keeping the {delivered} messages read before it");
+            return Ok(());
         }
         if let Err(e) = session.logout().await {
             tracing::debug!("IMAP LOGOUT failed (non-fatal): {e}");
@@ -1106,6 +1113,62 @@ impl TransportFactory for EmailTransportFactory {
 #[cfg(test)]
 mod tests {
     use super::SeenIds;
+
+    /// A FETCH that dies after a message was read must hand that message over: the router drops the
+    /// whole inbox on an error, and the id is already remembered as delivered.
+    #[cfg(feature = "imap")]
+    #[tokio::test]
+    async fn a_fetch_that_fails_midway_keeps_what_it_already_read() {
+        use super::EmailTransportImpl;
+        use crate::transport::abstraction::{RawInbox, TransportReceive};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let message = crate::types::SecureMessage::new(
+            "bob@a.test",
+            "alice@a.test",
+            b"kept".to_vec(),
+            crate::types::SecurityLevel::Public,
+        );
+        let body = format!(
+            "Content-Type: text/plain\r\n\r\n{}",
+            serde_json::to_string(&message).unwrap()
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let fetch = format!(
+                "* 1 FETCH (UID 1 RFC822 {{{}}}\r\n{body})\r\nA0003 NO gone\r\n",
+                body.len()
+            );
+            for reply in [
+                "* OK hi\r\n".to_string(),
+                "A0001 OK\r\n".to_string(),
+                "* OK [UIDVALIDITY 1] v\r\n* OK [UIDNEXT 3] n\r\nA0002 OK\r\n".to_string(),
+                fetch,
+            ] {
+                stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+            }
+        });
+        let config = [
+            ("email_mode", "relay_out".to_string()),
+            ("imap_host", "127.0.0.1".to_string()),
+            ("imap_port", port.to_string()),
+            ("imap_username", "u".to_string()),
+            ("imap_password", uuid::Uuid::new_v4().simple().to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let transport = EmailTransportImpl::new(&config).await.unwrap();
+        let mut inbox = RawInbox::new();
+        transport.receive_raw(&mut inbox).await.expect("poll");
+        assert_eq!(inbox.drain().len(), 1);
+        assert_eq!(transport.imap_cursor.lock().unwrap().next_uid, 2);
+    }
 
     #[test]
     fn the_seen_set_is_bounded_and_forgets_the_oldest_first() {
