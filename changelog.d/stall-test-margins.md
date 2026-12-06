@@ -1,0 +1,5 @@
+Fixed: `crates/synapsed/tests/stall.rs` no longer fails under load (ROADMAP row 61)
+
+Test-only; the daemon is unchanged. The stall tests budgeted wall-clock time they did not control: a 300 ms stall delay that the test's own HTTP calls could outlast, and a 1 s online window that a late heartbeat could leave. Measured at `983394b7`: 32 copies of the test binary at once plus 32 busy loops on 32 cores failed 58 of 128 runs (none of 40 runs at 8 copies, no burners), at the old report's lines (`an_offline_role_with_queued_mail_gets_one_stalled_notice_per_sender`, `an_online_role_is_never_stalled`, `a_retired_role_is_not_stalled`, `the_alert_roles_get_one_digest_not_one_per_message`). The failing output showed the cause: `[STALLED] role=alpha waiting=1` where the test sent 2, and `digest ... alpha:2` where it sent 5, so the notice fired between two sends. Fix: those tests use a 2 s stall delay (`start_slow_stall`, waits scaled to match) and the online test a 5 s window. The same load after the change: 0 failures in 128 runs.
+
+— lane: synapse
