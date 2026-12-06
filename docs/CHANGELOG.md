@@ -17,7 +17,9 @@ The server is not trusted: a line is limited to 64 KiB and one response, literal
 a longer line fails the poll with a `TransportError`, and a
 message over the response limit is read, thrown away and skipped (more than 1 GiB of it fails the poll). A fetch that
 fails after some messages were read hands those over. A user name or password holding CR, LF or NUL is refused
-before it is sent. As before, the connection is plain TCP.
+before it is sent. The connection honours `imap_use_ssl`: when it is true, port 143 requires STARTTLS and every
+other port uses TLS from the first byte, with the server certificate checked and no fallback; when it is false the
+connection is plain TCP (see the server-store and IMAP security entry above).
 
 **What a user must do.** Nothing. A mailbox message larger than 64 MiB is skipped with a warning.
 
