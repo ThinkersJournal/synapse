@@ -27,7 +27,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # Only to stop the auto-started daemon inheriting this process's stdio handles, `LockFileEx` for the
 # role lock, and checking that an announced daemon is alive.
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3.0"
