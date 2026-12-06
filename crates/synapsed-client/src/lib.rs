@@ -288,7 +288,9 @@ impl Daemon {
             return Err(MailError::NoDaemon(squat_warning(addr)));
         }
         // Started at most once per command (PM, #74).
+        let spawn_began = Instant::now();
         let (mut child, mut start_log) = spawn_daemon(home)?;
+        let spawn_took = spawn_began.elapsed();
         eprintln!("synapse: started synapsed (pid {})", child.id());
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
@@ -315,7 +317,15 @@ impl Daemon {
                             start_failure(&mut start_log, home)
                         )
                     }
-                    _ => "synapsed did not answer within 5 s".to_string(),
+                    // Where the time went, so a slow start explains itself (ROADMAP row 60: a
+                    // 5 s miss that no rerun reproduced): how long the spawn call took, whether
+                    // the child is still running, and what it wrote.
+                    _ => format!(
+                        "synapsed did not answer within 5 s (spawn call {} ms, pid {} still running){}",
+                        spawn_took.as_millis(),
+                        child.id(),
+                        start_failure(&mut start_log, home)
+                    ),
                 };
                 return Err(MailError::NoDaemon(why));
             }
