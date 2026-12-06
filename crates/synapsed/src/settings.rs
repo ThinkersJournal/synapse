@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use configurant::{Loader, Origin, Schema};
+use configurant::modules::ports::Ports;
+use configurant::{Loader, Modules, Origin, Schema};
 
 /// The file in the home that may set the same values.
 pub const FILE_NAME: &str = "synapsed.toml";
@@ -64,7 +65,12 @@ pub fn load(env: &BTreeMap<String, String>, file: Option<&str>) -> Result<Settin
         .filter(|(name, value)| !(name.as_str() == "SYNAPSE_MAILBOX_STORE" && value.is_empty()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let mut loader = Loader::new(&schema).env(env);
+    // Port 0 ("any free port") stays accepted: the tests and `synapsectl` start daemons that way.
+    let mut modules = Modules::new();
+    modules
+        .register(Box::new(Ports::new().allow_zero()))
+        .map_err(|e| format!("the ports module: {e}"))?;
+    let mut loader = Loader::new(&schema).modules(&modules).env(env);
     if let Some(text) = file {
         loader = loader.file(FILE_NAME, text);
     }
