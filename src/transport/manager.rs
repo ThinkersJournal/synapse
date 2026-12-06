@@ -169,7 +169,7 @@ pub struct TransportManager {
     /// Configuration
     config: TransportManagerConfig,
     /// Available transport instances
-    transports: TokioRwLock<HashMap<TransportType, Box<dyn Transport>>>,
+    transports: TokioRwLock<HashMap<TransportType, Arc<dyn Transport>>>,
     /// Transport factories for creating new instances
     factories: RwLock<HashMap<TransportType, Arc<Box<dyn TransportFactory>>>>,
     /// Circuit breakers per transport
@@ -461,7 +461,7 @@ impl TransportManager {
         // Store the transport instance
         {
             let mut transports = self.transports.write().await;
-            transports.insert(transport_type, transport);
+            transports.insert(transport_type, Arc::from(transport));
         }
 
         // Update status to running
@@ -780,8 +780,16 @@ impl TransportManager {
         // in it. Only this crate drains it, after every transport has had its turn.
         let mut inbox = RawInbox::new();
 
-        let transports = self.transports.read().await;
-        for (transport_type, transport) in transports.iter() {
+        // The lock is not held while a transport waits on the network: a slow server must not block
+        // starting or stopping transports.
+        let transports: Vec<(TransportType, Arc<dyn Transport>)> = {
+            let transports = self.transports.read().await;
+            transports
+                .iter()
+                .map(|(kind, transport)| (*kind, Arc::clone(transport)))
+                .collect()
+        };
+        for (transport_type, transport) in &transports {
             // Skip failed transports
             if self.is_transport_in_recovery(*transport_type).await {
                 continue;
@@ -974,7 +982,7 @@ impl TransportManager {
             self.add_revocations(&relayed_revocations).await;
         }
         for (transport_type, source, kind) in failures {
-            if let Some(transport) = transports.get(&transport_type) {
+            if let Some((_, transport)) = transports.iter().find(|(k, _)| *k == transport_type) {
                 transport.on_verification_failure(&source, kind).await;
             }
         }

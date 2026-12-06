@@ -42,7 +42,10 @@ store opens and is never written to the home, printed or logged, so only the var
 - **A fresh database** is created on first open. Daemons opening an empty database at the same moment can
   hit PostgreSQL's catalog race (`unique violation (pg_type_typname_nsp_index)`); the open retries it,
   and exactly one daemon wins the lease.
-- **Not covered:** TLS URLs, moving an existing store's mail onto a server, redb migration on this path
+- **TLS:** a URL that names no TLS mode requires TLS, and a server that offers none is refused. That mode
+  does not check the server's certificate: over an untrusted network use `sslmode=verify-full` (MySQL
+  `ssl-mode=VERIFY_IDENTITY`). To allow plain text, say so: `sslmode=disable` (MySQL `ssl-mode=DISABLED`).
+- **Not covered:** moving an existing store's mail onto a server, redb migration on this path
   (only the pinned `SYNAPSE_MAILBOX_STORE=sqlite` path migrates), and MariaDB in CI (PostgreSQL and MySQL
   run as hosted service containers; set `SYNAPSE_TEST_MYSQL_FLAVOR` to run the MySQL tests against
   MariaDB).
