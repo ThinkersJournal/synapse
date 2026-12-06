@@ -516,6 +516,44 @@ jobs:
         cd wasm
         wasm-pack build --target web
 
+  # `cfg(windows)` tests run nowhere else: every other job is ubuntu, so `replace_tests` in
+  # `src/keystore.rs` (and the rest of the keystore's Windows-only code) was never compiled in CI
+  # (ROADMAP row 63). Same command a developer runs on a Windows box.
+  #
+  # THE ASSERTION IS THE TEST'S NAME, NOT THE EXIT CODE. `cargo test` exits 0 with "0 passed" when
+  # a filter matches nothing, so a renamed or `cfg`-removed `replace_tests` would leave this job
+  # green while testing nothing. The grep fails the job unless that test ran and passed, by name.
+  windows-keystore:
+    name: Windows keystore tests
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Cache Cargo dependencies
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-keystore-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-keystore-
+
+    - name: Install stable toolchain
+      uses: actions-rs/toolchain@16499b5e05bf2e26879000db0c1d13f7e13fa3af # v1.0.7
+      with:
+        toolchain: stable
+        profile: minimal
+        override: true
+
+    - name: Keystore tests, including the Windows-only replace_tests
+      shell: bash
+      run: |
+        set -o pipefail
+        cargo test --locked -p synapse --lib keystore 2>&1 | tee keystore-tests.log
+        grep -F "keystore::replace_tests::replace_waits_for_a_reader_to_close_the_target ... ok" keystore-tests.log
+
   deny:
     name: cargo deny (advisories, licences, bans, sources)
     runs-on: ubuntu-latest
