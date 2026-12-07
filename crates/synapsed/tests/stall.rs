@@ -44,11 +44,25 @@ impl Running {
 /// Online window and stall delay 300 ms, sweep every 100 ms; `realert` as given; `ops` is the one
 /// alert role; `pm` holds `role-admin`.
 async fn start(realert: Duration) -> Running {
-    start_with_window(realert, 300).await
+    start_tuned(realert, 300, 300).await
 }
 
 /// As `start`, with the online window set to `window_ms`.
 async fn start_with_window(realert: Duration, window_ms: i64) -> Running {
+    start_tuned(realert, window_ms, 300).await
+}
+
+/// As `start`, with the stall delay `STALL_SLOW_MS`. For a test whose setup (several HTTP calls)
+/// must finish before the first notice is due: with 300 ms, a loaded machine (64 test processes on
+/// 32 cores) took longer than that between two sends, so the notice went out counting one message
+/// of two (row 61, measured at `983394b7`: 58 of 128 binary runs failed, none of 40 unloaded).
+async fn start_slow_stall(realert: Duration) -> Running {
+    start_tuned(realert, 300, STALL_SLOW_MS).await
+}
+
+const STALL_SLOW_MS: u64 = 2000;
+
+async fn start_tuned(realert: Duration, window_ms: i64, stall_ms: u64) -> Running {
     let home = tempfile::tempdir().unwrap();
     Keystore::init_account(home.path(), "acct").expect("init account");
     Keystore::open(home.path())
@@ -64,7 +78,7 @@ async fn start_with_window(realert: Duration, window_ms: i64) -> Running {
     let daemon = Daemon::open(&config)
         .expect("open daemon")
         .with_online_window(synapse::time::SignedDuration::from_millis(window_ms))
-        .with_stall(Duration::from_millis(300), realert)
+        .with_stall(Duration::from_millis(stall_ms), realert)
         .with_alert_roles(vec!["ops".to_string()]);
     let started_at = daemon.started_at();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -168,13 +182,13 @@ async fn wait(ms: u64) {
 
 #[tokio::test]
 async fn an_offline_role_with_queued_mail_gets_one_stalled_notice_per_sender() {
-    let d = start(Duration::from_secs(3600)).await;
+    let d = start_slow_stall(Duration::from_secs(3600)).await;
     let _alpha = claim(&d, "alpha").await;
     let (beta, gamma) = (claim(&d, "beta").await, claim(&d, "gamma").await);
     send(&d, &beta, "alpha@acct", "one").await;
     send(&d, &beta, "alpha@acct", "two").await;
     send(&d, &gamma, "alpha@acct", "three").await;
-    wait(1500).await; // several sweeps past the 300 ms stall delay
+    wait(STALL_SLOW_MS + 1200).await; // several sweeps past the stall delay
     let (b, g) = (inbox(&d, &beta).await, inbox(&d, &gamma).await);
     assert_eq!(stalled(&b).len(), 1, "{b:?}");
     assert!(
@@ -192,9 +206,12 @@ async fn an_offline_role_with_queued_mail_gets_one_stalled_notice_per_sender() {
 
 #[tokio::test]
 async fn an_online_role_is_never_stalled() {
-    // A 1 s online window against 100 ms heartbeats: a 300 ms window failed once on a loaded CI
-    // runner (run 45304206420, stall.rs:198), the cause unproven, so the margin is widened.
-    let d = start_with_window(Duration::from_secs(3600), 1000).await;
+    // A 5 s online window against 100 ms heartbeats, and a 300 ms stall delay that the 1.2 s loop
+    // outlasts: a role wrongly judged offline would be noticed inside the loop. A 300 ms window
+    // failed once on a loaded CI runner (run 45304206420), a 1 s one in 38 of 128 runs under 2x
+    // oversubscription (row 61: a heartbeat arriving late leaves the window), so the margin is
+    // 5 s.
+    let d = start_with_window(Duration::from_secs(3600), 5000).await;
     let alpha = claim(&d, "alpha").await;
     let beta = claim(&d, "beta").await;
     send(&d, &beta, "alpha@acct", "hello").await;
@@ -251,13 +268,13 @@ async fn a_role_that_stays_stalled_is_announced_again_after_stall_realert() {
 
 #[tokio::test]
 async fn a_retired_role_is_not_stalled() {
-    let d = start(Duration::from_secs(3600)).await;
+    let d = start_slow_stall(Duration::from_secs(3600)).await;
     let _alpha = claim(&d, "alpha").await;
     let (beta, pm) = (claim(&d, "beta").await, claim(&d, "pm").await);
     send(&d, &beta, "alpha@acct", "hello").await;
     let (s, r) = post(&d, "/v1/roles/retire", Some(&pm), json!({"role": "alpha"})).await;
     assert_eq!(s, 200, "{r}");
-    wait(1200).await;
+    wait(STALL_SLOW_MS + 1200).await; // past the stall delay: a notice would be out by now
     assert!(stalled(&inbox(&d, &beta).await).is_empty());
     d.stop().await;
 }
@@ -283,13 +300,13 @@ async fn a_stalled_notice_is_not_itself_stalled_mail() {
 
 #[tokio::test]
 async fn the_alert_roles_get_one_digest_not_one_per_message() {
-    let d = start(Duration::from_secs(3600)).await;
+    let d = start_slow_stall(Duration::from_secs(3600)).await;
     let _alpha = claim(&d, "alpha").await;
     let beta = claim(&d, "beta").await;
     for i in 0..5 {
         send(&d, &beta, "alpha@acct", &format!("m{i}")).await;
     }
-    wait(1500).await;
+    wait(STALL_SLOW_MS + 1200).await;
     let ops = claim(&d, "ops").await;
     let got = inbox(&d, &ops).await;
     let digests: Vec<_> = got
