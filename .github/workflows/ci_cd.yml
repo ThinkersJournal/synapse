@@ -553,6 +553,12 @@ jobs:
         set -o pipefail
         cargo test --locked -p synapse --lib keystore 2>&1 | tee keystore-tests.log
         grep -F "keystore::replace_tests::replace_waits_for_a_reader_to_close_the_target ... ok" keystore-tests.log
+        # No name filter here: it would apply to the integration test names too and select almost none.
+        cargo test --locked -p synapse --test keystore 2>&1 | tee keystore-it.log
+        for t in a_fresh_store_passes_the_acl_check a_key_readable_by_a_broad_group_is_refused \
+                 a_role_key_readable_by_everyone_is_refused a_key_writable_by_a_broad_group_is_refused; do
+          grep -F "test $t ... ok" keystore-it.log
+        done
 
   deny:
     name: cargo deny (advisories, licences, bans, sources)

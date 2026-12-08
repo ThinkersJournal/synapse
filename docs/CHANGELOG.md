@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.286): the Windows keystore CI job also runs tests/keystore.rs
+
+The job ran `--lib` only, so the `cfg(windows)` tests in `tests/keystore.rs` (the ACL checks on key files) never ran on Windows in CI. It now runs that test binary too and requires each of the four to report `ok`.
+
 ### Changed (rc.285): configurant 0.8.15 -> 0.11.0
 
 The `synapsed` settings loader now builds against configurant 0.11 (pm-ants NOTICEs 12-07: 0.10.0 is Breaking for MySQL/MariaDB batch locks and 0.11.0 refuses an empty secret file; synapse uses neither). No source change was needed: `cargo check -p synapsed --all-targets` and `cargo test -p synapsed` pass at this branch. `Cargo.lock` moves configurant only (scoped `cargo update -p configurant`).
