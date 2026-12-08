@@ -757,6 +757,9 @@ mod tests {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).expect("cert");
         let pem = cert.cert.pem();
         let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+        // rustls 0.23.48 deprecates the ring provider (no post-quantum key exchange).
+        // Kept: the only replacement is another crypto provider, a separate decision.
+        #[allow(deprecated)]
         let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
