@@ -160,6 +160,10 @@
 //!
 //! # Slow and silent peers
 //!
+//! After the response the server closes its side and discards what the peer still sends, for up to
+//! 1 s (`LINGER` in the source), so a refusal is not lost to a connection reset. A peer that never
+//! closes holds its permit for that second too.
+//!
 //! A connection is closed if its request head is not complete within `header_read_timeout_ms` of
 //! being accepted (hyper's `header_read_timeout`, which starts when the connection is first polled,
 //! so it covers a peer that sends nothing at all); if its body goes `idle_timeout_ms` without a
@@ -195,6 +199,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch},
 };
@@ -278,6 +283,9 @@ pub const READ_BUFFER_LIMIT: usize = 64 * 1024;
 
 /// After a connection's deadline, how long it has left to write a `503` before it is dropped.
 const RESPONSE_GRACE: Duration = Duration::from_secs(1);
+
+/// How long an answered connection is drained before it is dropped.
+const LINGER: Duration = Duration::from_secs(1);
 
 /// The longest `estimate_metrics` waits for its probe.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -783,6 +791,20 @@ async fn receive_message(
     answer(StatusCode::ACCEPTED, "queued")
 }
 
+/// Close an answered connection without losing the answer: end our side, then discard what the peer
+/// is still sending until it closes too, for at most [`LINGER`]. Dropping a socket that has unread
+/// bytes, or that gets more after the drop, resets the connection, and the peer can then lose the
+/// response (seen on Windows with `413` and `411`).
+async fn linger_close(mut stream: TcpStream) {
+    if stream.shutdown().await.is_err() {
+        return;
+    }
+    let mut discard = [0u8; 1024];
+    let drain = async { while matches!(stream.read(&mut discard).await, Ok(n) if n > 0) {} };
+    // Elapsed means the peer never closed: drop the socket anyway.
+    let _ = tokio::time::timeout(LINGER, drain).await;
+}
+
 /// Serve one connection: one request, then close. The whole connection is bounded by its deadline
 /// (plus [`RESPONSE_GRACE`] to write a `503`), and its head by hyper's `header_read_timeout`.
 async fn serve_connection(stream: TcpStream, peer: SocketAddr, router: Router, limits: &Limits) {
@@ -799,7 +821,12 @@ async fn serve_connection(stream: TcpStream, peer: SocketAddr, router: Router, l
         .keep_alive(false)
         .max_buf_size(READ_BUFFER_LIMIT);
     let connection = builder.serve_connection(hyper_util::rt::TokioIo::new(stream), service);
-    match tokio::time::timeout_at(deadline + RESPONSE_GRACE, connection).await {
+    let served = async {
+        let parts = connection.without_shutdown().await?;
+        linger_close(parts.io.into_inner()).await;
+        Ok::<(), hyper::Error>(())
+    };
+    match tokio::time::timeout_at(deadline + RESPONSE_GRACE, served).await {
         Ok(Ok(())) => debug!("HTTP connection from {} finished", peer),
         Ok(Err(e)) => debug!("HTTP connection from {} ended: {}", peer, e),
         Err(_) => warn!(
