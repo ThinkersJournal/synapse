@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.287): dependency updates (rustls 0.23.48, windows-sys 0.101, rmcp 3.12.1, persistant 0.23.0 and others)
+
+The `ring` TLS provider that rustls now deprecates is still used.
+
+The HTTP server drains an answered connection for up to 1 s before dropping it.
+
 ### Changed (rc.286): the Windows keystore CI job also runs tests/keystore.rs
 
 The job ran `--lib` only, so the `cfg(windows)` tests in `tests/keystore.rs` (the ACL checks on key files) never ran on Windows in CI. It now runs that test binary too and requires each of the four to report `ok`.
