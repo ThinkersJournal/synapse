@@ -144,6 +144,11 @@ jobs:
       # (see Cargo.toml).
       run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+    - name: Check all features
+      if: always()
+      # ROADMAP row 27 (issue #5): the claim that --all-features builds cannot rot.
+      run: cargo check --locked --all-features --all-targets
+
   # CIRESNAVE-EXPECTATIONS 5.1d, verbatim: "Make sure Synapse isn't building things
   # claude-specific because it is a communication system for *any LLM*." The core crate
   # must build and pass with NO adapter crate present, and must not depend on rmcp.
@@ -565,7 +570,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
 
   security-audit:
     name: Security Audit

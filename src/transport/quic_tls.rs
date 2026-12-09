@@ -27,6 +27,9 @@ pub fn generate_self_signed_cert() -> Result<(CertificateDer<'static>, PrivateKe
 /// whichever unrelated code happens to install a default first -- fragile and non-obvious.
 /// `ring` is chosen because it is what `quinn`'s and `rcgen`'s own default features already use.
 fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    // rustls 0.23.48 deprecates the ring provider (no post-quantum key exchange).
+    // Kept: the only replacement is another crypto provider, a separate decision.
+    #[allow(deprecated)]
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
