@@ -161,8 +161,8 @@
 //! # Slow and silent peers
 //!
 //! After the response the server closes its side and discards what the peer still sends, for up to
-//! 1 s (`LINGER` in the source), so a refusal is not lost to a connection reset. A peer that never
-//! closes holds its permit for that second too.
+//! 1 s (`LINGER` in the source). A peer that never closes
+//! holds its permit for that second too.
 //!
 //! A connection is closed if its request head is not complete within `header_read_timeout_ms` of
 //! being accepted (hyper's `header_read_timeout`, which starts when the connection is first polled,
@@ -791,10 +791,8 @@ async fn receive_message(
     answer(StatusCode::ACCEPTED, "queued")
 }
 
-/// Close an answered connection without losing the answer: end our side, then discard what the peer
-/// is still sending until it closes too, for at most [`LINGER`]. Dropping a socket that has unread
-/// bytes, or that gets more after the drop, resets the connection, and the peer can then lose the
-/// response (seen on Windows with `413` and `411`).
+/// Close an answered connection: end our side, then discard what the peer is still sending until it
+/// closes too, for at most [`LINGER`].
 async fn linger_close(mut stream: TcpStream) {
     if stream.shutdown().await.is_err() {
         return;
