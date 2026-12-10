@@ -346,3 +346,23 @@ fn a_bad_grant_is_a_usage_error_before_any_daemon_call() {
         );
     }
 }
+
+/// `agent:*` is the daemon's to allow or refuse (the account holder only), so the CLI passes it on.
+#[test]
+fn the_account_holder_may_grant_on_every_agent() {
+    let home = Home::new();
+    home.ok(&["id", "grant", "--role", "pm", "role-admin"]);
+    let args = |role: &'static str| {
+        [
+            "access", "grant", "--role", role, "--to", "dev@acct", "--action", "see", "--object",
+            "agent:*",
+        ]
+    };
+    let granted = json_of(&home.ok(&args("pm")));
+    assert!(granted["id"].is_string(), "{granted}");
+    // Anyone else reaches the daemon and is refused there, in its words.
+    let out = home.run(&args("qa"));
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(why.contains("malformed: objects"), "{why}");
+}

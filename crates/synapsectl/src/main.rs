@@ -649,7 +649,8 @@ enum AccessCommand {
         /// What it may do: see, send, join, post, manage-room, edit-rule or grant. Repeat.
         #[arg(long = "action", required = true)]
         actions: Vec<String>,
-        /// What it is about: `agent:role@account` or `room:name@account`. Repeat.
+        /// What it is about: `agent:role@account`, `room:name@account`, or `agent:*` (the account
+        /// holder only). Repeat.
         #[arg(long = "object", required = true)]
         objects: Vec<String>,
         /// The grant lapses after this many seconds.
@@ -746,7 +747,11 @@ const GRANT_ACTIONS: [&str; 7] = [
     "grant",
 ];
 
+/// `agent:*` passes: the daemon allows it to the account holder only.
 fn valid_grant_object(object: &str) -> bool {
+    if object == "agent:*" {
+        return true;
+    }
     object
         .strip_prefix("agent:")
         .or_else(|| object.strip_prefix("room:"))
@@ -777,7 +782,7 @@ fn access_command(home: &std::path::Path, command: AccessCommand) -> Result<(), 
             }
             if let Some(bad) = objects.iter().find(|o| !valid_grant_object(o)) {
                 return Err(MailError::Usage(format!(
-                    "--object `{bad}` is not agent:role@account or room:name@account"
+                    "--object `{bad}` is not agent:role@account, room:name@account or agent:*"
                 )));
             }
             let mut body = json!({
