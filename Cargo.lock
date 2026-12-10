@@ -954,9 +954,9 @@ dependencies = [
 
 [[package]]
 name = "email-encoding"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f690ae2169f2ceb3f45b28b6fcd8fa16839f2f5c8818546774b9425f5f71004"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
 dependencies = [
  "base64 0.23.1",
  "memchr",
@@ -2004,9 +2004,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lettre"
-version = "0.11.25"
+version = "0.11.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15000d8223b52e56d577590183331413c0ef732ebdd9c9b6aebce15824aba899"
+checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "synapse"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-agent"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "genai",
  "serde_json",
@@ -3921,7 +3921,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-claude-channel"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mailbox-persistant"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "persistant",
  "persistant-kv",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mcp-server"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "base64 0.23.1",
  "reqwest",
@@ -3970,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-security"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "serde_json",
  "synapse",
@@ -3979,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "synapsectl"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "clap",
  "reqwest",
@@ -3994,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed-client"
-version = "6.0.0-rc.289"
+version = "6.0.0-rc.290"
 dependencies = [
  "base64 0.23.1",
  "libc",
