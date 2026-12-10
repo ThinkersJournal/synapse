@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Fixed (rc.290): require lettre 0.11.26 (RUSTSEC-2026-0665 to 0669)
+
+The `lettre` minimum rises from `0.11` to `0.11.26`, so a consumer of the email transport gets the fixes for
+RUSTSEC-2026-0665 through RUSTSEC-2026-0669 and not only our lock file. `email-encoding` moves to 0.4.4 with it.
+`cargo deny check` passes, the all-features build compiles and the email unit tests pass.
+
 ### Fixed (rc.289): `synapse access grant` accepts `--object agent:*`
 
 The daemon has allowed the account holder to grant on every agent (`agent:*`), but the CLI refused the object as
