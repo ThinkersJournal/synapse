@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "synapse"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-agent"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "genai",
  "serde_json",
@@ -3921,7 +3921,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-claude-channel"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mailbox-persistant"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "persistant",
  "persistant-kv",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mcp-server"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "base64 0.23.1",
  "reqwest",
@@ -3970,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-security"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "serde_json",
  "synapse",
@@ -3979,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "synapsectl"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "clap",
  "reqwest",
@@ -3994,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed-client"
-version = "6.0.0-rc.288"
+version = "6.0.0-rc.289"
 dependencies = [
  "base64 0.23.1",
  "libc",
