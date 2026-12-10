@@ -59,7 +59,7 @@ use synapse::mailbox::{
     Acked, Depth, DurabilityClass, Enqueued, Envelope, Exhausted, MailConfig, MailError, MailStore,
     MailTxn, Mailbox, Nacked, RedbStore, StoreError,
 };
-use synapse::roles::{ClaimRequest, RolesState};
+use synapse::roles::{ClaimRequest, Roles, RolesState};
 use synapse::security_events::{
     Alert, AlertConfig, AlertPolicy, FailureLimiter, LimiterConfig, SecurityEvent,
     SecurityEventKind, SecuritySink, Verdict,
@@ -1633,6 +1633,10 @@ struct ClaimBody {
     nonce_hex: String,
     signed_at: Timestamp,
     signature_b64: String,
+    /// Set by a client claiming because it has no session, not because it was told to: refused
+    /// with 409 `role_held` while a live session holds the role (#409).
+    #[serde(default)]
+    implicit: bool,
 }
 
 /// Row 2: a failed claim (400 `malformed` or 403 `claim_refused`; a 415 never read a body) is
@@ -1702,6 +1706,27 @@ fn claim_inner(
     }
     let (key_id, key) = (shared.account_key_id.clone(), shared.account_key);
     let lookup = move |kid: &str| (kid == key_id).then_some(key);
+    // Held from the check to the insert below, so two first claims cannot both find the role free.
+    // Nothing else holds this lock while taking another.
+    let mut sessions = locked(&shared.sessions)?;
+    if body.implicit {
+        // Proven first: only the role's own key learns whether it is held.
+        let now = Timestamp::now();
+        let id = Roles::claimant(&req, &lookup, &NoRevocations, now).map_err(MailError::Claim)?;
+        let mailbox = locked(&shared.mailbox)?;
+        let held = sessions.values().any(|s| {
+            s.global_id == id
+                && now - s.last_used <= shared.session_ttl
+                && mailbox.check(&id, s.epoch).is_ok()
+        });
+        if held {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "role_held",
+                "another session holds this role: run `synapse claim` to take it over",
+            ));
+        }
+    }
     let grant = locked(&shared.mailbox)?.claim(&req, &lookup, &NoRevocations, Timestamp::now())?;
 
     // Board 388: a sub-agent first claimed with a parent in its chain is visible to that parent and
@@ -1738,7 +1763,6 @@ fn claim_inner(
         )
     })?;
     {
-        let mut sessions = locked(&shared.sessions)?;
         // Superseded sessions are kept so their calls answer 409 `superseded` (telling the old
         // holder what happened) rather than 401, but only the most recent few per role.
         let floor = grant.epoch.saturating_sub(KEEP_SUPERSEDED);
