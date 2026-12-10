@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Urgency on fetch, and an ack grant for a bridge role (ROADMAP row 55)
 
+**Not being built: no consumer needs `ack-for` today (PM ruling 2026-12-10); reopen if one does.** pm-ants reports
+(AlarmAnt `b0bbda9`) that senders mail `alarmant-bridge`, which fetches and acks its own copy. Nothing sits in the
+human's mailbox, so the assumption in section 2 does not hold. Urgency is not wanted now either.
+
 Design only, no code. Asked by pm-platform 2026-11-24 for AlarmAnt (which uses a fallback mail meanwhile). Code only
 after the PM says go. Read at `origin/main` 2882ba6d.
 
@@ -61,9 +65,3 @@ Two levels only. More levels can be added when a consumer can say what it would 
 2. `urgent`: the action, the send field, storing it with the message, the fetch field. Needs a mailbox store change
    in every backend; **not yet measured**.
 3. CLI and adapters: `access grant --action ack-for|send-urgent`, `ack --for`.
-
-## 6. For the PM
-
-1. Is section 2 the real AlarmAnt flow?
-2. Go for slice 1 alone? It meets the ack need without touching the store.
-3. Urgency as in section 4, or not at all for now?
