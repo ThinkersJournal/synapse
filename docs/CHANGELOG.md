@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Fixed (rc.289): `synapse access grant` accepts `--object agent:*`
+
+The daemon has allowed the account holder to grant on every agent (`agent:*`), but the CLI refused the object as
+malformed before asking it. The CLI now passes it on; the daemon still refuses it from anyone but the account
+holder. Test: `crates/synapsectl/tests/rooms.rs` (`the_account_holder_may_grant_on_every_agent`), which failed
+with the CLI's usage error before the change.
+
 ### Fixed (rc.288): a command with no cached session no longer takes a role from its live holder (#409)
 
 Any first command for a role (`synapse list --role x` included) claimed it implicitly, and a claim is a
