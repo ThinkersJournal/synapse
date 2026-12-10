@@ -47,8 +47,9 @@ async fn an_implicit_claim_does_not_take_a_held_role() {
         let client = Client::connect(&path).expect("connect");
         let cache = path.join("sessions").join("alpha.json");
         let first = client.claim("alpha").expect("claim");
-        let holder = std::fs::read(&cache).expect("cached session");
-        std::fs::remove_file(&cache).unwrap();
+        // Moved, not copied: the client refuses a session file that is not owner-only.
+        let aside = path.join("sessions").join("alpha.holder");
+        std::fs::rename(&cache, &aside).expect("cached session");
 
         let refused = client
             .call("alpha", "/v1/heartbeat", Some(&json!({})))
@@ -57,7 +58,7 @@ async fn an_implicit_claim_does_not_take_a_held_role() {
         assert!(refused.contains("synapse claim"), "{refused}");
 
         // The holder was not disturbed.
-        std::fs::write(&cache, &holder).unwrap();
+        std::fs::rename(&aside, &cache).unwrap();
         client
             .call("alpha", "/v1/heartbeat", Some(&json!({})))
             .expect("the holder still holds the role");
