@@ -373,14 +373,26 @@ impl Daemon {
     /// Claim `role` afresh (a takeover if someone holds it) and cache the session.
     pub fn claim(&self, role: &str) -> Result<Claimed, MailError> {
         let _lock = RoleLock::acquire(&self.home, role)?;
-        let cached = self.claim_session(role)?;
+        let cached = self.claim_session(role, false)?;
         Ok(Claimed {
             global_id: cached.global_id,
             epoch: cached.epoch,
         })
     }
 
-    fn claim_session(&self, role: &str) -> Result<Cached, MailError> {
+    /// A claim nobody asked for: the daemon refuses it (409 `role_held`) rather than take the role
+    /// from a live session. A daemon from before that field answers `malformed`; it gets the plain
+    /// claim it understands.
+    fn claim_implicitly(&self, role: &str) -> Result<Cached, MailError> {
+        match self.claim_session(role, true) {
+            Err(MailError::Api { kind, .. }) if kind == "malformed" => {
+                self.claim_session(role, false)
+            }
+            other => other,
+        }
+    }
+
+    fn claim_session(&self, role: &str, implicit: bool) -> Result<Cached, MailError> {
         let identity = load_role(&self.home, role, Timestamp::now())?;
         let nonce = random_bytes::<16>()?;
         // M3 refuses claims signed at or before the daemon's start.
@@ -388,13 +400,16 @@ impl Daemon {
             Timestamp::now().max(self.started_at + synapse::time::SignedDuration::from_secs(1));
         let req = sign_claim_for(&identity, &self.instance_id, nonce, signed_at)
             .map_err(|e| MailError::Usage(format!("cannot sign the claim: {e}")))?;
-        let body = json!({
+        let mut body = json!({
             "audience": req.audience,
             "chain_pem": chain_to_pem(&req.chain),
             "nonce_hex": hex(&req.nonce),
             "signed_at": req.signed_at.to_rfc3339(),
             "signature_b64": B64.encode(&req.signature),
         });
+        if implicit {
+            body["implicit"] = Value::Bool(true);
+        }
         let reply = self.request("/v1/claim", None, Some(&body))?;
         let field = |name: &str| MailError::Transport(format!("the claim reply has no `{name}`"));
         let cached = Cached {
@@ -441,7 +456,7 @@ impl Daemon {
             .filter(|c| c.instance_id == self.instance_id && c.token != expired_token)
         {
             Some(already) => Ok(already),
-            None => self.claim_session(role),
+            None => self.claim_implicitly(role),
         }
     }
 
@@ -570,7 +585,7 @@ impl Daemon {
         }))
     }
 
-    /// The cached session for this daemon instance, else a claim. Under the role lock, so two
+    /// The cached session for this daemon instance, else an implicit claim. Under the role lock, so two
     /// first commands for one role claim once rather than superseding each other (review I4).
     fn session(&self, role: &str) -> Result<Cached, MailError> {
         let current = |c: &Cached| c.instance_id == self.instance_id;
@@ -580,7 +595,7 @@ impl Daemon {
         let _lock = RoleLock::acquire(&self.home, role)?;
         match load_session(&self.home, role)?.filter(current) {
             Some(c) => Ok(c),
-            None => self.claim_session(role),
+            None => self.claim_implicitly(role),
         }
     }
 

@@ -234,6 +234,33 @@ pub struct Roles {
     claims: ReplayGuard,
 }
 
+/// The checks of a claim that change nothing: chain length, chain, signature. Returns the claimed
+/// global id and the leaf's signing key.
+fn prove(
+    req: &ClaimRequest,
+    account_keys: &dyn Fn(&str) -> Option<[u8; 32]>,
+    revoked: &dyn RevocationLookup,
+    now: Timestamp,
+) -> Result<(String, [u8; 32]), ClaimError> {
+    if req.chain.len() > MAX_CLAIM_CHAIN {
+        return Err(ClaimError::ChainTooLong);
+    }
+    let leaf = validate_chain(&req.chain, account_keys, revoked, now).map_err(ClaimError::Chain)?;
+    let global_id = leaf.subject_global_id;
+    // The signed text carries whole seconds, so judge freshness on exactly that: a sub-second
+    // part is unsigned, and an attacker could otherwise nudge a captured claim past a
+    // restart's horizon within its second (final review I1).
+    let signed_at = req.signed_at.trunc_secs();
+    let text = match &req.audience {
+        None => claim_signing_input(&global_id, &req.nonce, signed_at),
+        Some(audience) => claim_signing_input_v2(&global_id, audience, &req.nonce, signed_at),
+    };
+    UnparsedPublicKey::new(&ED25519, &leaf.subject_signing_key)
+        .verify(text.as_bytes(), &req.signature)
+        .map_err(|_| ClaimError::BadSignature)?;
+    Ok((global_id, leaf.subject_signing_key))
+}
+
 impl Roles {
     #[must_use]
     pub fn new(now: Timestamp) -> Self {
@@ -254,23 +281,8 @@ impl Roles {
         revoked: &dyn RevocationLookup,
         now: Timestamp,
     ) -> Result<Grant, ClaimError> {
-        if req.chain.len() > MAX_CLAIM_CHAIN {
-            return Err(ClaimError::ChainTooLong);
-        }
-        let leaf =
-            validate_chain(&req.chain, account_keys, revoked, now).map_err(ClaimError::Chain)?;
-        let global_id = leaf.subject_global_id;
-        // The signed text carries whole seconds, so judge freshness on exactly that: a sub-second
-        // part is unsigned, and an attacker could otherwise nudge a captured claim past a
-        // restart's horizon within its second (final review I1).
+        let (global_id, signing_key) = prove(req, account_keys, revoked, now)?;
         let signed_at = req.signed_at.trunc_secs();
-        let text = match &req.audience {
-            None => claim_signing_input(&global_id, &req.nonce, signed_at),
-            Some(audience) => claim_signing_input_v2(&global_id, audience, &req.nonce, signed_at),
-        };
-        UnparsedPublicKey::new(&ED25519, &leaf.subject_signing_key)
-            .verify(text.as_bytes(), &req.signature)
-            .map_err(|_| ClaimError::BadSignature)?;
 
         // Every check that can fail runs before the replay guard records the nonce, so a refused
         // claim never burns it.
@@ -280,7 +292,7 @@ impl Roles {
             .checked_add(1)
             .ok_or(ClaimError::EpochExhausted)?;
 
-        let key_id = crate::sender_auth::key_id(&leaf.subject_signing_key);
+        let key_id = crate::sender_auth::key_id(&signing_key);
         match self.claims.check(&key_id, &hex(&req.nonce), signed_at, now) {
             Decision::Deliver(Freshness::Fresh) => {}
             Decision::Deliver(_) => return Err(ClaimError::Stale),
@@ -301,6 +313,20 @@ impl Roles {
             epoch,
             superseded: previous,
         })
+    }
+
+    /// The role `req` proves it may claim: the chain and the signature are checked, nothing is
+    /// recorded and the nonce is not spent. Freshness and replay are [`Roles::claim`]'s to judge.
+    ///
+    /// # Errors
+    /// The chain or signature errors [`Roles::claim`] would return.
+    pub fn claimant(
+        req: &ClaimRequest,
+        account_keys: &dyn Fn(&str) -> Option<[u8; 32]>,
+        revoked: &dyn RevocationLookup,
+        now: Timestamp,
+    ) -> Result<String, ClaimError> {
+        prove(req, account_keys, revoked, now).map(|(global_id, _)| global_id)
     }
 
     /// `Ok` only for the role's current epoch. A never-claimed role has current epoch 0, which no
