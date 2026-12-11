@@ -1225,6 +1225,13 @@ fn state_commands_create_show_list_set_and_refuse_a_stale_revision() {
         "state", "set", "--role", "alpha", "T-1", "--rev", "1", "--state", "waiting",
     ]);
     assert_eq!(serde_json::from_str::<Value>(&set).unwrap()["revision"], 2);
+    // The CLI signs both kinds of write, the create and the patch (ROADMAP row 50).
+    let signed: Value =
+        serde_json::from_str(&home.ok(&["state", "show", "--role", "alpha", "T-1"])).unwrap();
+    assert_eq!(
+        signed["derived"]["signing"],
+        serde_json::json!({"signed": 2, "unsigned": 0, "bad": 0})
+    );
     let stale = home.run(&[
         "state", "set", "--role", "alpha", "T-1", "--rev", "1", "--state", "done",
     ]);
