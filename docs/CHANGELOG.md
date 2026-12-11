@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.292): take genai 0.8.0-alpha.2, which drops chrono from the lock (ROADMAP row 58)
+
+`synapse-agent` now depends on `genai` 0.8.0-alpha.2, which carries our upstream fix (jeremychone/rust-genai#428) so `serde_with` no longer pulls `chrono`. `Cargo.lock` has no `chrono` entry; `cargo test -p synapse-agent` passes (6 + 2 tests).
+
+— lane: synapse
+
 ### Docs (rc.291): design for urgency on fetch and a bridge ack grant (ROADMAP row 55)
 
 `docs/URGENCY-AND-BRIDGE-ACK-DESIGN.md`. Design only, no code: no consumer needs it today.
