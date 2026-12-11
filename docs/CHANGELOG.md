@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Docs (rc.291): design for urgency on fetch and a bridge ack grant (ROADMAP row 55)
+
+`docs/URGENCY-AND-BRIDGE-ACK-DESIGN.md`. Design only, no code: no consumer needs it today.
+
+Also a test that the CLI signs both state writes, the create and the patch (ROADMAP row 50): an added assert on
+`derived.signing` in `crates/synapsectl/tests/mail.rs`. ROADMAP rows 56 and 58 record current status.
+
 ### Fixed (rc.290): require lettre 0.11.26 (RUSTSEC-2026-0665 to 0669)
 
 The `lettre` minimum rises from `0.11` to `0.11.26`, so a consumer of the email transport gets the fixes for
