@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Docs (rc.293): ROADMAP rows 58 done and 60 closed as unproven
+
+Row 58 landed in #414; row 60 had no recurrence by its 12-12 due date.
+
+— lane: synapse
+
 ### Changed (rc.292): take genai 0.8.0-alpha.2, which drops chrono from the lock (ROADMAP row 58)
 
 `synapse-agent` now depends on `genai` 0.8.0-alpha.2, which carries our upstream fix (jeremychone/rust-genai#428) so `serde_with` no longer pulls `chrono`. `Cargo.lock` has no `chrono` entry; `cargo test -p synapse-agent` passes (6 + 2 tests).
