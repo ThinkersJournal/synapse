@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "6.0.0-rc.292"
+version = "6.0.0-rc.293"
 
 [package]
 name = "synapse"
