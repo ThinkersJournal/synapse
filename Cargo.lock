@@ -208,9 +208,9 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auto-discovery"
-version = "0.3.6"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5728df1bff7dcaf6492f5b3b304421853e5a26d147dd01c91c47340336e5e4f0"
+checksum = "f0178a093b092acf61635079c9fcc225e45a652304aa0cb756e2138e4aa509ee"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2050,9 +2050,9 @@ dependencies = [
 
 [[package]]
 name = "mdns-sd"
-version = "0.21.7"
+version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6743ed743ff2bada2b8651ef298d3f98addb0b74844f19cdd57137d8bd0219e"
+checksum = "ce8fbcff05ecc0559801370d5813fb22a1ea673631c8198b6d9eee45216303d1"
 dependencies = [
  "fastrand",
  "flume",
