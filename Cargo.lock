@@ -2435,18 +2435,18 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "persistant"
-version = "0.23.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2898307f45f20d964acd2863d084c69fe31ee1c9c27d5e1b5f42eb520176700"
+checksum = "ee892326fc4fee42b85fdb76e622875cb97779c44b6cb9d0c9176853aeb631dc"
 dependencies = [
  "futures-util",
  "opendal",
- "persistant-blob",
- "persistant-core",
- "persistant-kv",
+ "persistant-blob 0.26.2",
+ "persistant-core 0.26.2",
+ "persistant-kv 0.26.2",
  "persistant-opendal",
- "persistant-relational",
- "persistant-sqlx",
+ "persistant-relational 0.26.2",
+ "persistant-sqlx 0.26.2",
  "serde",
  "serde_json",
  "tokio",
@@ -2458,7 +2458,16 @@ version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2933d528e4ee082303b89b3cfee837f011f0e964dcc6626813159ca8acdea360"
 dependencies = [
- "persistant-core",
+ "persistant-core 0.23.0",
+]
+
+[[package]]
+name = "persistant-blob"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28e4b0480f79b0be049f9138226b14921a6b6885e37be1d604533db3a8a47a53"
+dependencies = [
+ "persistant-core 0.26.2",
 ]
 
 [[package]]
@@ -2472,28 +2481,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "persistant-core"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59f1cfbdc7c4075947ec87ac80bfe7037bb051bc933ae1b75d7e479d26497c58"
+dependencies = [
+ "capant",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "persistant-kv"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab82806458090c9c40dfa29f97f24ac78a116d73fa89f0429add127ee420974"
 dependencies = [
- "persistant-blob",
- "persistant-core",
- "persistant-relational",
+ "persistant-blob 0.23.0",
+ "persistant-core 0.23.0",
+ "persistant-relational 0.23.0",
+ "tokio",
+ "unisql",
+]
+
+[[package]]
+name = "persistant-kv"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5f1cf4396928017cf9524bb9da324696baf745229f4a706236931a0685d8b49"
+dependencies = [
+ "persistant-blob 0.26.2",
+ "persistant-core 0.26.2",
+ "persistant-relational 0.26.2",
  "tokio",
  "unisql",
 ]
 
 [[package]]
 name = "persistant-opendal"
-version = "0.23.0"
+version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f8baefb328fbe3461033de57ec9812225d4e1404b3f07ed7f39df35c67e0bdb"
+checksum = "f6c6f4436e349186d5ea706cf99f68f3e012de64da61630bc41bb1b27632480b"
 dependencies = [
  "futures-util",
  "opendal",
- "persistant-blob",
- "persistant-core",
+ "persistant-blob 0.26.2",
+ "persistant-core 0.26.2",
  "tokio",
 ]
 
@@ -2503,7 +2535,18 @@ version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b59b5528dca28e8b365533e309ed75bf2c1468cc7557868b436a253cd8dd8d79"
 dependencies = [
- "persistant-core",
+ "persistant-core 0.23.0",
+ "unisql-core",
+]
+
+[[package]]
+name = "persistant-relational"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2893a3f51a0ce3eaed16db7202bfece6f3aa718f0e1e00a287a645522503cf11"
+dependencies = [
+ "jiff 1.1.0",
+ "persistant-core 0.26.2",
  "unisql-core",
 ]
 
@@ -2516,8 +2559,23 @@ dependencies = [
  "bytes",
  "futures-core",
  "jiff 1.1.0",
- "persistant-core",
- "persistant-relational",
+ "persistant-core 0.23.0",
+ "persistant-relational 0.23.0",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
+name = "persistant-sqlx"
+version = "0.26.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97093c09c1f4c448fbabb593620486de8e5eb2cca44e932ba1a15d9e2c42a655"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "jiff 1.1.0",
+ "persistant-core 0.26.2",
+ "persistant-relational 0.26.2",
  "sqlx",
  "tokio",
 ]
@@ -3841,8 +3899,8 @@ name = "synapse-mailbox-persistant"
 version = "6.0.0-rc.293"
 dependencies = [
  "persistant",
- "persistant-kv",
- "persistant-sqlx",
+ "persistant-kv 0.23.0",
+ "persistant-sqlx 0.23.0",
  "serde",
  "serde_json",
  "sqlx",
