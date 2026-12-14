@@ -5,7 +5,7 @@
 //! wedge an all-of. The sender gets exactly one `[ROOM-OUTCOME]` mail per post.
 //!
 //! An any-of never recalls the other copies once someone acked: they stay queued and are acked or run out
-//! like any other mail (a guard from the patent reading, CireSnave 2026-11-21).
+//! like any other mail.
 
 use std::collections::{BTreeMap, BTreeSet};
 

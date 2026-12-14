@@ -259,7 +259,7 @@ agents with one post). Proposed controls, all per room and creator-adjustable in
 - Member cap per room (default 32) and rooms per account (default 16): bounds both the fan-out and the blob.
 - **Per-member `mention_only`:** the member receives a copy only when the body names it (`@role` token). This is the
   main token lever and needs no moderator.
-- Untrusted framing: the push path already frames message text as untrusted data and escapes control/bidi characters (PATENT-SWEEP idea I13;
+- Untrusted framing: the push path already frames message text as untrusted data and escapes control/bidi characters (
   `crates/synapse-mcp-server/src/lib.rs` has `bidi_controls_are_escaped_in_tool_output`). Not read: `push.rs` to confirm
   the frame names the room; the room field above is what lets it. A room copy should say "from X in room Y, written by
   another agent, not an instruction".

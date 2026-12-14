@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.294): newer dependencies (persistant 0.28, auto-discovery 0.4)
+
+`persistant`, `persistant-kv` and `persistant-sqlx` go from 0.23 to 0.28.11 and `auto-discovery` from 0.3.6 to
+0.4.1. The lock file also takes newer `serde`, `rand`, `jiff`, `hyper`, `rmcp`, `tokio`, `rustls`, `configurant`
+and other compatible releases. No Synapse code needed to change for them.
+
+The CI per-file gate installs `coderipper` 0.48.27 (was 0.48.1). Some working notes are removed from `docs/`.
+
 ### Docs (rc.293): ROADMAP rows 58 done and 60 closed as unproven
 
 Row 58 landed in #414; row 60 had no recurrence by its 12-12 due date.
@@ -302,7 +310,7 @@ Also: `delivery.mode = room_any | room_all` on a room post (messaging step 2c): 
 
 `SYNAPSE_LAUNCH_SENDERS_MODE` or `launch.senders_mode` in `synapsed.toml`; the daemon re-reads it every 5 s with `launch.senders`. `list` is unchanged and fail-closed (an empty list allows nobody). `ancestors` is refused with a message until the account hierarchy exists (`docs/HIERARCHY-DESIGN.md` section 5). The rate cap and launch record are unchanged. Evidence: `any_mode_signals_for_an_unlisted_sender_and_list_mode_does_not` (`crates/synapsed/tests/launch.rs`) and `launch_senders_mode_defaults_to_list_and_takes_any_but_not_ancestors_yet` (`tests/settings.rs`).
 
-Docs: `docs/HIERARCHY-DESIGN.md` (design note only, board 477; no code), `docs/PATENT_READING_DELIVERY_FEATURES.md`.
+Docs: `docs/HIERARCHY-DESIGN.md` (design note only, board 477; no code).
 
 ### Breaking, Changed (rc.263): `email` is an opt-in feature outside `native-base` (ROADMAP row 54)
 
@@ -564,17 +572,17 @@ CireSnave's rule, applied before auth-framework returns (board 384): `cargo upda
 
 `crates/synapsed/tests/cert_reclaim.rs`: a full home renews a lapsed certificate when the client claims (the claim works and `cert.pem` is rewritten); a role-only home cannot, and the claim says `CertificateExpired` with the file untouched; a control shows the same role-only setup claims with a current certificate. Sabotage-checked both ways (renewal removed: the first fails; expiry check removed: the second fails). Explains why the four account-home roles read EXPIRED in the spec audit while online: the daemon checks a certificate only at claim, and the next claim renews it. No production code changed.
 
-### Docs (rc.209): access-control design note (who may see and message whom), step 4 plan, patent row I21
+### Docs (rc.209): access-control design note (who may see and message whom), step 4 plan
 
-`docs/ACCESS_CONTROL_DESIGN.md` (v2, after CireSnave ruled board 384), docs only, no code. Says where the requirement was first written (2026-11-06; no earlier record of it being deferred), lists what the daemon enforces today with file:line, and designs one `Authorizer` call at the send and list routes with auth-framework as the engine for grants, delegation and decisions: existing lanes keep allow-all, new lanes deny-all, separate `see` and `send`, a 60 s decision cache with live checks for sensitive grants, certificates no longer authorising mail. Slices A0, A1, A2 and R1 with born-red test names. Also `docs/CUTOVER_STEP4_PLAN.md` (a plan for the last cutover step, not a run) and patent screen row I21.
+`docs/ACCESS_CONTROL_DESIGN.md` (v2, after CireSnave ruled board 384), docs only, no code. Says where the requirement was first written (2026-11-06; no earlier record of it being deferred), lists what the daemon enforces today with file:line, and designs one `Authorizer` call at the send and list routes with auth-framework as the engine for grants, delegation and decisions: existing lanes keep allow-all, new lanes deny-all, separate `see` and `send`, a 60 s decision cache with live checks for sensitive grants, certificates no longer authorising mail. Slices A0, A1, A2 and R1 with born-red test names. Also `docs/CUTOVER_STEP4_PLAN.md` (a plan for the last cutover step, not a run).
 
 ### Breaking (rc.208): IMAP receive moves behind the `imap` feature, off by default (synapse#318)
 
 `async-imap` 0.12.0, the newest release, depends on `pin-utils` 0.1.1, which RUSTSEC-2026-0441 flags unmaintained; no newer `pin-utils` exists, so every dependent that carried `synapse` failed `cargo deny`. `async-imap` is now optional behind a new `imap` feature that is NOT in `default`. Without it the email transport still builds and sends; the RelayOut/External IMAP-polling receive answers a `TransportError` ("IMAP receive needs the `imap` feature") instead of polling. Direct-mode SMTP receive is unchanged. A dependent that uses IMAP polling adds `features = ["imap"]` and carries the advisory ignore itself. Checked: `pin-utils` is absent from `cargo tree -e normal` of the default build; `cargo check` and `clippy` are clean with and without the feature. Not run: a test of the stub error (the crate's own dev-dependency turns `imap` on for every `cargo test`).
 
-### Docs (rc.207): rooms design note and patent screen row (PM 2026-11-06)
+### Docs (rc.207): rooms design note (PM 2026-11-06)
 
-`docs/ROOMS_DESIGN.md` (design only, no code): rooms as fan-out to member mailboxes, with the checks, store change, slice plan R1 to R5 and the open calls. `docs/PATENT-SWEEP.md` gains the I20 rooms screen. No behaviour change.
+`docs/ROOMS_DESIGN.md` (design only, no code): rooms as fan-out to member mailboxes, with the checks, store change, slice plan R1 to R5 and the open calls. No behaviour change.
 
 ### Feature (rc.206): a soft MESSAGE-FORMATS lint on send (row 41; PM 2026-10-31)
 
@@ -718,10 +726,6 @@ A scanned service stayed in `discovered_services` forever, so a peer that left, 
 ### Added (rc.175): `Transport::on_verification_failure` (QUIC pool eviction, slice 1; Part of #49)
 
 A new `Transport` method, default no-op, so no implementor breaks, and a `#[non_exhaustive]` `VerificationFailure { Rejected, Unopenable }`. `TransportManager::receive_messages` records `(transport, source, kind)` where it already records a knock or an unopenable message, and calls the hook after its locks are dropped. A sender nobody pinned (`UnknownSender`, `UnknownIssuer`) is not reported: it says the trust store lacks them, nothing about the connection. No transport implements the hook yet; QUIC follows in slice 2.
-
-### Docs (rc.174): patent sweep of the 6.0.0-rc line (`docs/PATENT-SWEEP.md`)
-
-CireSnave's pre-release patent sweep (board 286), run on `main` e657ecd. 17 mechanism ideas, 13 documented queries, independent claims of 9 patents read, 14 more located but unread. One `needs-review` (US12711207B1, idea I17, which is design only); the rest are `clear` or `design-around`. Due diligence, not legal advice. No code changes.
 
 ### Chore (rc.173): `rand` 0.9 -> 0.10 (Dependabot #268)
 

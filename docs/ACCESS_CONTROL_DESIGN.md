@@ -194,4 +194,4 @@ The enforced `Send` check (`sender_auth.rs:568`), the state permissions (`state_
 4. **Board 385**: this note holds on the PM's recommendation; confirm before A0.
 
 ## 7. Not done
-No code and no daemon run. auth-framework was read as source only (3.2), not built; its tests, its storage and the `implies` semantics were not read. The cross-account case is out of scope (one daemon, one account, `lib.rs:252`). Patent row I21 covers rules and key-bound tokens; the live check for sensitive grants and the verified attenuation of this version have not been screened separately.
+No code and no daemon run. auth-framework was read as source only (3.2), not built; its tests, its storage and the `implies` semantics were not read. The cross-account case is out of scope (one daemon, one account, `lib.rs:252`).
