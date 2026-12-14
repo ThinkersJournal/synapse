@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Docs (rc.295): stop row 41 P2 (mode negotiation) on its own stop condition
+
+The payback arithmetic, redone from the P0 measurement: negotiation saves no tokens today, because `send` already declares the mode on each message. `docs/AI_TO_AI_COMMUNICATION_PLAN_2026-10-25.md` section 5 has the figures and when to reopen. No code changes.
+
 ### Changed (rc.294): newer dependencies (persistant 0.28, auto-discovery 0.4)
 
 `persistant`, `persistant-kv` and `persistant-sqlx` go from 0.23 to 0.28.11 and `auto-discovery` from 0.3.6 to
