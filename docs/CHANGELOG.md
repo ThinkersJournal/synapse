@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.294): newer dependencies (persistant 0.28, auto-discovery 0.4)
+
+`persistant`, `persistant-kv` and `persistant-sqlx` go from 0.23 to 0.28.11 and `auto-discovery` from 0.3.6 to
+0.4.1. The lock file also takes newer `serde`, `rand`, `jiff`, `hyper`, `rmcp`, `tokio`, `rustls`, `configurant`
+and other compatible releases. No Synapse code needed to change for them.
+
+The CI per-file gate installs `coderipper` 0.48.27 (was 0.48.1). Some working notes are removed from `docs/`.
+
 ### Docs (rc.293): ROADMAP rows 58 done and 60 closed as unproven
 
 Row 58 landed in #414; row 60 had no recurrence by its 12-12 due date.
