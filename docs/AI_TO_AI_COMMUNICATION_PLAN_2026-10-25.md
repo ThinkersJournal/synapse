@@ -50,3 +50,15 @@ P0 and P1 do not depend on any paper, so they go first and may be the whole stor
    Synapse mailbox, or `claude-peers` logs)? Content stays out of the repo; only counts and token numbers are kept.
 2. **Tokenizers:** which models read lane traffic, so P0 counts with theirs?
 3. Whether P0 and P1 may be one PR each, in that order, before any wire change.
+
+## 5. P2 payback, redone from P0 (2026-12-14): stop
+
+**The stop condition applies, so P2 is not built.**
+
+- **What is already on the wire:** `send` takes `mode` (`L0` or `L1:message-formats/1`), the daemon checks it and the receiver sees it. That is selection, per message, with no round trip.
+- **What negotiation would add:** only those two modes exist, and a sender can already use either. The saving per message is zero, so no number of messages pays back a negotiation.
+- **Most generous case, a future encoding that removed the whole header:** it saves about 69 tokens a message (cl100k_base: 33.2% of 208.62). A round costs about 220 tokens (proposal and acknowledgement, each with the 71-token wrapper; estimated block size) plus both ends reading the new spec (about 1,400 tokens each, estimated from the 5,578 bytes of `MESSAGE-FORMATS.md`). Payback is about 44 messages per pair.
+- **What pairs exchange:** claude-peers rows from 2026-09-16 to 2026-12-14, sender, recipient and time only. A session pair (ids change at each restart) has a median of 4 messages and a p90 of 27; 5% of unordered pairs pass 44. Past-threshold messages are 21% of all messages, so even this case would save at most about 7% of the traffic's tokens, before the schema itself is designed or shown to save anything. A spec cached across sessions would lower the cost, but still needs that schema.
+- **Agora, read in the paper** (arXiv:2410.11905v1 section 5.2): 0.043 USD to negotiate and implement against 0.020 USD per natural-language query, ahead after more than two uses (2 agents, one weather task). Its saving comes from code routines that replace model calls. Here the receiver is a model that reads every message, so the figure does not carry over.
+
+Reopen P2 if P4 produces a designed schema whose A/B on real lane messages shows a saving.
