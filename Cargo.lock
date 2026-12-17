@@ -550,9 +550,9 @@ checksum = "2ebdda89edc534bf8d5dd2857562633b6495557e5846552ade994b99ed13c36a"
 
 [[package]]
 name = "configurant"
-version = "0.11.4"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f4d137af11cc5a69d81d5f297fe28e229850bc0a101c1aea4d014a520bdbf75"
+checksum = "ee7eaa667ff70185af0ba4c8cde7f5d7f494cee8b7eea9372a6d08117e595658"
 dependencies = [
  "clap",
  "redactant",
@@ -3730,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "synapse"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3801,7 +3801,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-agent"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "genai",
  "serde_json",
@@ -3816,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-claude-channel"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mailbox-persistant"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "persistant",
  "persistant-kv",
@@ -3846,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-mcp-server"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "base64 0.23.1",
  "reqwest",
@@ -3865,7 +3865,7 @@ dependencies = [
 
 [[package]]
 name = "synapse-security"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "serde_json",
  "synapse",
@@ -3874,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "synapsectl"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "clap",
  "reqwest",
@@ -3889,7 +3889,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3910,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "synapsed-client"
-version = "6.0.0-rc.295"
+version = "6.0.0-rc.296"
 dependencies = [
  "base64 0.23.1",
  "libc",
@@ -3983,7 +3983,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
