@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.299): ROADMAP row 61 reopened: stall.rs still fails 61 of 128 under 32 copies plus 32 burners
+
+Re-ran the row-61 loop at 2752cf6b: 61 of 128 failed (0 of 40 at 8 copies, no burners). Same early-notice mechanism as before; the 2 s margin does not survive that load on today's box. Test-side only; the daemon is unchanged.
+
 ### Changed (rc.298): drop the spdx_gate.py copy; SUP-016 (coderipper 0.52.4) is the only licence-header gate
 
 Removes .github/spdx_gate.py and its two CI steps, raises the SUP-016 install from 0.48.27 to 0.52.4, empties the expected-notice list in .coderipper.toml, and points the developer guide at the coderipper command. The last copy licence-tools waited on.
