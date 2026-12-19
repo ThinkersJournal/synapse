@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.298): drop the spdx_gate.py copy; SUP-016 (coderipper 0.52.4) is the only licence-header gate
+
+Removes .github/spdx_gate.py and its two CI steps, raises the SUP-016 install from 0.48.27 to 0.52.4, empties the expected-notice list in .coderipper.toml, and points the developer guide at the coderipper command. The last copy licence-tools waited on.
+
 ### Changed (rc.296): take configurant 0.14.1 and repin coderipper portfolio to v0.52.4
 
 synapsed moves configurant 0.11.4 -> 0.14.1. The 0.14 break only touches users of configurant's `persistant` feature; synapsed enables only `ports`, so no source change. serde_json is already 1.0.157 in the lock. The portfolio workflow pin moves to coderipper v0.52.4 (2cd65692).
