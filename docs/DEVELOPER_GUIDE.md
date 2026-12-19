@@ -15,7 +15,7 @@ cargo build --locked --workspace
 cargo test --locked --workspace --no-fail-fast
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-python .github/spdx_gate.py          # every source file declares its licence
+coderipper check SUP-016 --project . --deny medium   # every source file declares its licence
 ```
 
 `--workspace` matters: the root package has members, and without it `cargo test` runs only the root package.
