@@ -447,6 +447,37 @@ fn a_round_trip_between_two_roles() {
     );
 }
 
+/// The CLI fallback named in the channel's instructions for a lane whose ack tool is missing: it
+/// acks as the caller's own role only. Positive control: beta acks its own id and it leaves the
+/// inbox. Negative control: gamma, naming beta's id, is refused and the message stays.
+#[test]
+fn the_cli_ack_fallback_acts_as_the_callers_own_role_only() {
+    let home = Home::new();
+    for r in ["alpha", "beta", "gamma"] {
+        home.ok(&["claim", "--role", r]);
+    }
+    let sent = home.ok(&["send", "--role", "alpha", "--to", "beta", "for beta"]);
+    let id = line(&sent, "message id").to_string();
+    assert_eq!(json_lines(&home.ok(&["inbox", "--role", "beta"])).len(), 1);
+
+    let refused = home.run(&["ack", "--role", "gamma", &id]);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(
+        refused.status.code() != Some(0) || !text.contains("removed"),
+        "another role's id must not ack: {text}"
+    );
+    // Still held by beta: gamma's attempt removed nothing, and beta's epoch is unchanged.
+    assert_eq!(role_epoch(&home, "gamma", "beta@acct"), 1);
+
+    let acked = home.ok(&["ack", "--role", "beta", &id]);
+    assert_eq!(line(&acked, "outcome"), "removed");
+    assert!(json_lines(&home.ok(&["inbox", "--role", "beta"])).is_empty());
+}
+
 /// Row 41 V2: the id the CLI makes for a send is short (`<start>-<pid>-<n>` in base 36), not a UUID.
 #[test]
 fn a_send_without_an_id_gets_a_short_one() {
