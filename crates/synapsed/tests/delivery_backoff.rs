@@ -205,6 +205,17 @@ async fn an_unacked_message_backs_off_goes_dead_and_tells_its_sender_once() {
         .find(|r| r["global_id"] == "b@acct")
         .unwrap();
     assert_eq!(b_row["pending"]["dead"], 1, "visible in list: {b_row}");
+    // The recipient hears once that it left the message unacked (a lane that lost its ack tool
+    // otherwise never learns); the dead message itself is not redelivered.
+    let own = fetch(&d, &b).await;
+    assert_eq!(own.len(), 1, "one notice for the recipient: {own:?}");
+    let own_body = text(&own[0]);
+    assert!(
+        own_body.starts_with("[UNACKED-YOURS] from=a id=a@acct/m1 age=")
+            && own_body.contains("`synapse ack a@acct/m1`"),
+        "{own_body}"
+    );
+    assert_eq!(own[0]["from"], "synapsed@acct");
     assert!(fetch(&d, &b).await.is_empty(), "dead is not redelivered");
 
     // The notice is delivered once (PM, option A): a never acks it, and it is not sent again, so a
@@ -244,13 +255,22 @@ async fn a_notice_for_an_already_acked_original_is_not_redelivered() {
     assert_eq!(notice.len(), 1, "the sender is told once");
     // b claims again: its dead message comes back, and it acks it this time.
     let b = claim(&d, "b").await;
+    // The recipient's own `[UNACKED-YOURS]` notice rides along with the dead original.
     let back = fetch(&d, &b).await;
-    assert_eq!(back.len(), 1, "the dead original is delivered again");
+    assert_eq!(
+        back.len(),
+        2,
+        "the dead original and the recipient's notice: {back:?}"
+    );
+    let original = back
+        .iter()
+        .find(|m| m["from"] == "a@acct")
+        .expect("the dead original is delivered again");
     let (status, _) = call(
         &d,
         Some(&b),
         "/v1/ack",
-        Some(json!({"message_id": back[0]["message_id"]})),
+        Some(json!({"message_id": original["message_id"]})),
     )
     .await;
     assert_eq!(status, 200);

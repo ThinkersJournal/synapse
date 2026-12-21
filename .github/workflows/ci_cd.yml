@@ -47,21 +47,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The gate's own controls run FIRST. A checker nobody has watched fail is
-      # a checker nobody has evidence works, and a gate whose parser silently
-      # broke would report a clean tree rather than an error.
-      - name: Self-test the SPDX gate
-        run: python3 .github/spdx_gate.py --self-test
-
-      - name: Every tracked source file declares the licence
-        run: python3 .github/spdx_gate.py
-
-      # SUP-016 (coderipper 0.48.27 from crates.io; config in .coderipper.toml) is the per-file gate
-      # alongside the spdx_gate.py copy above, which stays until the fleet job retires.
-      - name: Install coderipper 0.48.27
+      # SUP-016 (coderipper 0.52.4 from crates.io; config in .coderipper.toml) is the per-file licence gate.
+      - name: Install coderipper 0.52.4
         env:
           RUSTC_WRAPPER: ''
-        run: cargo install coderipper --version 0.48.27 --locked
+        run: cargo install coderipper --version 0.52.4 --locked
 
       # --deny medium: the LICENSE-MIT "names a person" finding is Info (CireSnave 2026-10-25: all
       # licences may name him); a headerless file is Medium/High and fails.

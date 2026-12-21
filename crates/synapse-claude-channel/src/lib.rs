@@ -64,7 +64,9 @@ is an authenticated role. Use the send tool to reply. ACK EVERY MESSAGE: call th
 as soon as you start acting on it, before any long tool run. The adapter never acks for you, so an unacked message \
 is sent again, later each time (after about 2, 4, 8 and 16 minutes), with the same meta.message_id: \
 act on it ONCE and ignore a repeat of an id you have already handled. If about 30 minutes pass without an ack, \
-the sender is told the message went unacked.";
+the sender is told the message went unacked. If the ack tool is not in your tool list (a long \
+session can drop it), load it again with ToolSearch (query \"select:mcp__synapse__ack\"), or run \
+`synapse ack <message_id>` in a shell: it acts as your own role and refuses another role's message.";
 
 /// Control characters (escape sequences included) shown escaped, and `<` and `>` as entities so a
 /// body cannot close the `<channel>` tag Claude Code wraps it in and forge another. With
