@@ -255,6 +255,8 @@ async fn discover_is_rejected_and_initialize_negotiates_2025_11_25_with_the_chan
         "The adapter never acks for you",
         "2, 4, 8 and 16 minutes",
         "the sender is told",
+        "select:mcp__synapse__ack",
+        "`synapse ack <message_id>`",
     ] {
         assert!(
             instructions.contains(must),

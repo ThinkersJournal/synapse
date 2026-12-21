@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.300): a lane that lost its ack tool can still ack, and hears when mail is set aside (the delivered marker is design only, not built)
+
+The Claude channel's server instructions now say how to ack without the tool: load it again (ToolSearch select:mcp__synapse__ack) or run `synapse ack <message_id>` in a shell, which acts as the caller's own role and refuses another role's id (the CLI never supersedes a live session). When a message runs out of deliveries and goes to the dead set, the daemon now also tells its recipient once with `[UNACKED-YOURS] from=.. id=.. age=.. attempts=..` (the existing `[UNACKED]` to the sender is unchanged; none for an expiry or for a notice from the daemon). Why: pm-kernels made no ack call for 488 minutes after a compaction dropped the tool schema. No spool and no change to any existing message byte; the delivered-not-handled marker is a design note, not code (docs/TWO-STAGE-ACK-DESIGN.md).
+
 ### Changed (rc.299): ROADMAP row 61 reopened: stall.rs still fails 61 of 128 under 32 copies plus 32 burners
 
 Re-ran the row-61 loop at 2752cf6b: 61 of 128 failed (0 of 40 at 8 copies, no burners). Same early-notice mechanism as before; the 2 s margin does not survive that load on today's box. Test-side only; the daemon is unchanged.

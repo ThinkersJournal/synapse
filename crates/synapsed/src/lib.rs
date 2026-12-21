@@ -2870,6 +2870,13 @@ fn report_exhausted(shared: &Shared) {
         if let Err(e) = mailbox.enqueue(notice, now) {
             eprintln!("synapsed: an [UNACKED] notice was not queued: {e}");
         }
+        // The recipient hears too: a lane whose ack tool is missing (a compaction can drop its
+        // schema) otherwise never learns the mail was set aside. Delivered once, like the sender's.
+        if let Some(own) = unacked_recipient_notice(&gone, &shared.account, now)
+            && let Err(e) = mailbox.enqueue(own, now)
+        {
+            eprintln!("synapsed: an [UNACKED-YOURS] notice was not queued: {e}");
+        }
     }
     flush_room_notices(shared, &notice_from, now);
     let timed_out = shared
@@ -3129,6 +3136,39 @@ fn unacked_notice(gone: &Exhausted, account: &str, now: Timestamp) -> Option<Env
                 gone.message_id, gone.attempts
             )
         }
+        .into_bytes(),
+        mode: None,
+        fire_and_forget: false,
+    })
+}
+
+/// The `[UNACKED-YOURS]` mail for the role `gone` was meant for: the message went unacked and is
+/// set aside, still in its dead set. Not for an expiry (nothing was owed), not for a notice from
+/// the daemon itself (no notice about a notice). The CLI named here acts as the caller's own role
+/// and refuses another role's message id.
+fn unacked_recipient_notice(gone: &Exhausted, account: &str, now: Timestamp) -> Option<Envelope> {
+    let notice_from = format!("{NOTICE_SENDER}@{account}");
+    if gone.from == notice_from || gone.expired {
+        return None;
+    }
+    let age = (now - gone.enqueued_at).max(synapse::time::SignedDuration::ZERO);
+    let age = if age < synapse::time::SignedDuration::from_mins(2) {
+        format!("{}s", age.as_secs())
+    } else {
+        format!("{}m", age.as_mins())
+    };
+    let from = gone
+        .from
+        .split_once('@')
+        .map_or(gone.from.as_str(), |(r, _)| r);
+    Some(Envelope {
+        message_id: format!("{notice_from}/unacked-yours-{}", uuid::Uuid::new_v4()),
+        to: gone.to.clone(),
+        from: notice_from,
+        body: format!(
+            "[UNACKED-YOURS] from={from} id={} age={age} attempts={} set aside, not dropped: `synapse dead` lists it, `synapse ack {}` discards it",
+            gone.message_id, gone.attempts, gone.message_id
+        )
         .into_bytes(),
         mode: None,
         fire_and_forget: false,
