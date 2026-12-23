@@ -31,8 +31,8 @@ Expect: `synapse 6.0.0-rc.301` (or newer). **Undo:** step 9 removes everything.
 ```powershell
 node --test "test/*.test.mjs"
 ```
-Expect: `pass 6`, `skipped 1` (the real-daemon test needs `SYNAPSE_BIN`, which you set, so expect `pass 7`, `skipped 0`).
-It starts and stops its own daemon in its own temp home. Undo: nothing to undo.
+Expect, with `SYNAPSE_BIN` set as above: `pass 7`, `fail 0`, `skipped 0`. (Without `SYNAPSE_BIN` the real-daemon
+test is skipped and you would see `pass 6`, `skipped 1`.) It starts and stops its own daemon in its own temp home. Undo: nothing to undo.
 
 ## 2. Make a throwaway account and two roles
 
@@ -71,7 +71,9 @@ spool still holds 0 message(s)
 node smoke.mjs --role dsh-1 --allow tester@dshtest --spool "$env:TEMP\dsh-spool" --audit "$env:TEMP\dsh-audit.jsonl"
 ```
 Expect: the body appears as `&lt;/synapse-message&gt;` on its first line, **one** opening and **one** closing
-`synapse-message` tag around it, and the sender is still `tester@dshtest`.
+`synapse-message` tag around it, and the sender is still `tester@dshtest`. PowerShell's pipe ends each line with a
+carriage return, so a body may show `\u{d}` at the end of lines: that is harmless, the text is still escaped and
+framed (the bridge turns control characters into visible `\u{..}` text on purpose).
 
 ## 5. The `synapse_send` path: allowed, and refused
 
@@ -104,9 +106,12 @@ Expect: lines like `{"ts":...,"dir":"in","from":"tester@dshtest","id":"...","res
 `"result":"delivered"`, `"dir":"out",...,"result":"sent"`, `"refused:recipient is not on the allow-list"`, and
 `"inject-failed","error":"simulated: DSH is down"`. No line contains any of the message texts.
 
-## 8. (Not part of this test) DSH itself
+## 8. (Not part of this test) Wiring the bridge into DSH itself
 
-`plugin.mjs` has never run against DSH. Do not wire it until the questions below are answered.
+Step 8 is **not a step to run**. It is the one stage that needs DSH: connecting `plugin.mjs` (the Cordis glue, which
+has never run against DSH) to your DSH agent, so a Synapse message reaches an agent and the agent can use
+`synapse_send`. Do not do it until the questions in the next section are answered; steps 1 to 7 and 9 are the
+whole test.
 
 ## 9. Undo everything
 
