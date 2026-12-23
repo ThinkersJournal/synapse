@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Changed (rc.302): take persistant, persistant-kv and persistant-sqlx 0.30
+
+synapse-mailbox-persistant moves the three persistant crates from 0.28 to 0.30 (unisql 0.29 to 0.36 follows in the lock). No source change was needed: the workspace type-checks, and the crate's own tests pass. Replaces the three dependabot PRs, which cannot pass one at a time.
+
 ### Changed (rc.301): cargo-deny runs from the checksummed binary
 
 The `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (cargo-deny 0.20.2, SHA-256 checked, no Docker Hub pull, which throttles) instead of the EmbarkStudios Docker image. The job name, the checks and `deny.toml` are unchanged.
