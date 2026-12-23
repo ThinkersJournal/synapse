@@ -18,7 +18,7 @@ network, and the cross-user half is design notes.**
 | 1b | Public listener, TLS termination, tunnel | DESIGNED ONLY | `docs/superpowers/specs/2026-10-07-public-mcp-endpoint-design.md` (status line: nothing built); no `synapse-mcp-http` crate (`ls crates`: agent, claude-channel, mailbox-persistant, mcp-server, security, synapsectl, synapsed, synapsed-client) |
 | 1c | TLS in the daemon | NOT STARTED | no `rustls` use in `crates/synapsed/src/lib.rs` (grep, 0 hits; control: `src/transport/quic_tls.rs` has it, so the grep finds TLS where it exists) |
 | 2a | Role-key signed claim, one-time nonce, audience-bound | BUILT | claim request `src/roles.rs:40-42` (nonce accepted once, `signed_at`), proof `src/roles.rs:323` (`claimant`); daemon checks the audience is this instance `crates/synapsed/src/lib.rs:1700`; a held role refuses an implicit claim `:1712-1725` |
-| 2b | OAuth / introspection of a client token | NOT STARTED in this repo | `auth-framework` is not in any `Cargo.toml` here (grep); `src/error.rs:135` "Removed From impls for auth_framework::AuthError"; enterprise auth modules deleted, pinned by `tests/auth_enterprise_is_gone.rs:1-10`. The 2026-10-07 design's client auth (its section 3.4) is DESIGNED ONLY and blocked on auth-framework lane gates G1/G1b |
+| 2b | OAuth / introspection of a client token | NOT STARTED in this repo | `auth-framework` is not in any `Cargo.toml` here (`git grep -- '*.toml'`: only a comment at `Cargo.toml:73` and `config/synapse-auth.toml`); `src/error.rs:135` "Removed From impls for auth_framework::AuthError"; enterprise auth modules deleted, pinned by `tests/auth_enterprise_is_gone.rs:1-10`. The 2026-10-07 design's client auth (its section 3.4) is DESIGNED ONLY and blocked on auth-framework lane gates G1/G1b |
 | 2c | Certificate revocation checked by the daemon | NOT BUILT | the daemon passes `&NoRevocations` at `lib.rs:1715` and `:1730` (the type is `:692-693`) |
 | 2d | A claim from a role of ANOTHER account | NOT BUILT | the daemon trusts one account key: `lib.rs:1708` (`kid == key_id`) |
 | 3a | Grants (see, send, join, post, ...) inside one account | BUILT | `crates/synapsed/src/access.rs:28-60` (actions), `:97` (`agent:<role>@<account>`); used by send at `lib.rs:1934-1956` |
@@ -146,6 +146,7 @@ to the `synapse` CLI. For a remote Synapse the **same signed claims over TLS** a
 - `src/transport/manager.rs`, `src/transport/http_unified.rs` and `quic_unified.rs`: read the declarations only; I did
   not check whether the HTTP transport could serve as a remote API.
 - `crates/synapse-mcp-server`: not read for network use (it is the stdio adapter).
+- `config/synapse-auth.toml` (its header line names auth-framework; I did not read what, if anything, loads it).
 - The auth-framework repository and its current release: not read; its status here is from this repo's grep and the
   2026-10-07 design (written 2026-10-07, so possibly stale).
 - Whether `access.rs` handles a principal from another account: only the same-account use at `lib.rs:1934-1956`.
