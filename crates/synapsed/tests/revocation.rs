@@ -179,3 +179,39 @@ async fn an_unreadable_revocation_list_refuses_the_claim_instead_of_passing_it()
     assert_eq!(status, 503, "{body}");
     assert_eq!(body["error"], "revocations_unavailable", "{body}");
 }
+
+#[tokio::test]
+async fn revoking_a_role_ends_its_open_session_and_only_its_own() {
+    let d = start(&[]).await;
+    let (s1, a) = try_claim(&d, "alpha").await;
+    let (s2, b) = try_claim(&d, "beta").await;
+    assert_eq!((s1, s2), (200, 200));
+    let (alpha, beta) = (
+        a["session"].as_str().unwrap(),
+        b["session"].as_str().unwrap(),
+    );
+    let whoami = |tok: &str| {
+        reqwest::Client::new()
+            .get(d.url("/v1/list"))
+            .header("authorization", format!("Bearer {tok}"))
+            .send()
+    };
+    // Control: both open sessions work before the revocation.
+    assert_eq!(whoami(alpha).await.unwrap().status().as_u16(), 200);
+    assert_eq!(whoami(beta).await.unwrap().status().as_u16(), 200);
+
+    Keystore::open(d.home.path())
+        .unwrap()
+        .revoke_role("alpha", "lost key", Timestamp::now())
+        .unwrap();
+
+    let reply = whoami(alpha).await.unwrap();
+    assert_eq!(reply.status().as_u16(), 401);
+    let body: Value = reply.json().await.unwrap();
+    assert_eq!(body["error"], "certificate_revoked", "{body}");
+    assert_eq!(
+        whoami(beta).await.unwrap().status().as_u16(),
+        200,
+        "beta is unaffected"
+    );
+}

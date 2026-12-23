@@ -53,7 +53,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use synapse::certificate::chain_from_pem;
+use synapse::certificate::{RevocationLookup, chain_from_pem};
 use synapse::keystore::{Keystore, KeystoreError};
 use synapse::mailbox::{
     Acked, Depth, DurabilityClass, Enqueued, Envelope, Exhausted, MailConfig, MailError, MailStore,
@@ -225,6 +225,8 @@ const MAX_EXCLUDE: usize = 100;
 const MAX_EXCLUDE_ID: usize = 256;
 /// How many superseded sessions per role still answer `superseded` instead of `unauthorized`.
 const KEEP_SUPERSEDED: u64 = 8;
+/// A cached revocation list is trusted only when its directory has not changed for this long.
+const REVOCATION_CACHE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone)]
 struct Session {
@@ -235,6 +237,9 @@ struct Session {
     /// The leaf certificate's Ed25519 signing key, which the claim proved: what a signed state write
     /// is checked against.
     signing_key: [u8; 32],
+    /// The serial of every certificate in the claimed chain: a call is refused once the account
+    /// holder has revoked any of them (`synapse id revoke`), so a revocation ends an open session.
+    serials: Vec<[u8; 16]>,
     /// When a call last used this session (the claim, until the first call): the sliding window the
     /// session ttl is measured from.
     last_used: Timestamp,
@@ -274,6 +279,15 @@ struct Shared {
     default_peers: Vec<String>,
     account_key_id: String,
     account_key: [u8; 32],
+    /// The revocation list as last read, with the `revocations/` directory's mtime it was read at
+    /// (`None`: the directory was absent). Reused while that mtime is unchanged and older than
+    /// [`REVOCATION_CACHE_SETTLE`], so a revocation written in the same clock tick is never missed.
+    revocation_cache: Mutex<
+        Option<(
+            Option<std::time::SystemTime>,
+            Arc<synapse::keystore::AccountRevocations>,
+        )>,
+    >,
     /// Random per daemon start, hex. Claims must be signed for it (review I3); it is published only
     /// in the owner-only announce file, never over HTTP. Its raw bytes key the health proof (#74).
     instance_id: String,
@@ -793,6 +807,7 @@ impl Daemon {
                 default_peers: Vec::new(),
                 account_key_id: summary.key_id,
                 account_key: keystore.account_public_key(),
+                revocation_cache: Mutex::new(None),
                 instance_id,
                 proof_key: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &instance),
                 home: cfg.home.clone(),
@@ -1512,6 +1527,25 @@ fn principal_of(session: &Session) -> access::Principal<'_> {
     }
 }
 
+/// The account holder's revocations: re-read when `revocations/` changes, otherwise reused.
+fn revocations(shared: &Shared) -> Result<Arc<synapse::keystore::AccountRevocations>, ()> {
+    let mtime = std::fs::metadata(shared.home.join("revocations"))
+        .and_then(|m| m.modified())
+        .ok();
+    let mut cache = shared.revocation_cache.lock().map_err(|_| ())?;
+    if let Some((seen, list)) = cache.as_ref()
+        && *seen == mtime
+        && mtime.is_none_or(|m| m.elapsed().is_ok_and(|age| age > REVOCATION_CACHE_SETTLE))
+    {
+        return Ok(list.clone());
+    }
+    let list = Arc::new(
+        synapse::keystore::load_revocations(&shared.home, &shared.account_key).map_err(|_| ())?,
+    );
+    *cache = Some((mtime, list.clone()));
+    Ok(list)
+}
+
 fn authed(shared: &Shared, headers: &HeaderMap) -> Result<Session, ApiError> {
     // Row 1: every 401 is counted and recorded before it is sent. A 409 `superseded` is not.
     let unauthorized = || {
@@ -1550,6 +1584,27 @@ fn authed(shared: &Shared, headers: &HeaderMap) -> Result<Session, ApiError> {
             StatusCode::UNAUTHORIZED,
             "session_expired",
             "this session was idle longer than the session ttl: claim the role again",
+        ));
+    }
+    // A revoked certificate ends the session it opened (ROADMAP row 67). An unreadable list refuses
+    // the call, never passes it.
+    let revoked = revocations(shared).map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "revocations_unavailable",
+            "the revocation list could not be read, so the call was refused",
+        )
+    })?;
+    if session
+        .serials
+        .iter()
+        .any(|s| revoked.is_revoked(&shared.account_key_id, s))
+    {
+        locked(&shared.sessions)?.remove(&hash);
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "certificate_revoked",
+            "this role's certificate was revoked: it cannot claim or call again",
         ));
     }
     if let Some(live) = locked(&shared.sessions)?.get_mut(&hash) {
@@ -1784,6 +1839,7 @@ fn claim_inner(
                     .first()
                     .map(|c| c.subject_signing_key)
                     .unwrap_or_default(),
+                serials: req.chain.iter().map(|c| c.serial).collect(),
                 last_used: Timestamp::now(),
             },
         );
