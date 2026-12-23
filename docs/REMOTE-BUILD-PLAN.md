@@ -14,6 +14,8 @@ introducer and holds no one else's keys. The public part is a separate process t
 stays. The network faces only the new process (step 3). Merging the two is a later decision after step 7, and only if the
 review agrees.
 
+**Rulings of 2026-12-23 (board 735, 736):** keys are encrypted at rest by the OS-protected store inside the keystore BEFORE step 3 (735 A; branch `lane/keys-at-rest`). The public process runs as a lane pool user under its own OS account with no read access to the daemon's home, and no lane holds root (736 1B); it gets and renews its own certificate for `synapse.thinkersjournal.com` by HTTP-01 ACME, alerts on a renewal failure, and needs port 80 (736 2A). Pool user and firewall change are made by whoever has root, not by a lane: ask pm when step 4 starts. Steps 3 and 4 are built to that.
+
 **Stops that hold in every step:** no listener on a non-loopback address before the review (step 7) has reported; no server
 holds another user's account key; nothing reads the Strata secret file.
 
