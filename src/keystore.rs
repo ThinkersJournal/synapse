@@ -24,7 +24,9 @@ use crate::time::{SignedDuration, Timestamp};
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::{DecodePrivateKey, EncodePrivateKey, spki::der::pem::LineEnding};
 
-use crate::certificate::{AgentCertificate, Permission, chain_from_pem, chain_to_pem};
+use crate::certificate::{
+    AgentCertificate, Permission, Revocation, RevocationLookup, chain_from_pem, chain_to_pem,
+};
 use crate::crypto::CryptoManager;
 use crate::sealing::SealingKeyPair;
 
@@ -83,6 +85,8 @@ fn known_item(item: &str) -> &'static str {
         "account directory" => "account directory",
         "account key" => "account key",
         "account name" => "account name",
+        "revocation" => "revocation",
+        "revocations directory" => "revocations directory",
         "role certificate" => "role certificate",
         "role directory" => "role directory",
         "role grants" => "role grants",
@@ -358,6 +362,8 @@ const ROLES_DIR: &str = "roles";
 const SIGNING_KEY: &str = "signing.key.pem";
 const SEALING_KEY: &str = "sealing.key.pem";
 const CERT: &str = "cert.pem";
+/// The account holder's signed revocations, one `<serial hex>.pem` each (`Keystore::revoke_role`).
+const REVOCATIONS_DIR: &str = "revocations";
 const ACCOUNT_KEY: &str = "account.key.pem";
 const ACCOUNT_NAME: &str = "name";
 
@@ -720,6 +726,55 @@ impl Keystore {
         )]))
     }
 
+    /// Revoke `role`'s current certificate: sign a [`Revocation`] with the account key and publish it
+    /// as `revocations/<serial hex>.pem` in the home. A daemon reading this home refuses a claim
+    /// whose chain carries that serial (it does not end a session that is already open; see
+    /// `docs/REMOTE-AUTH-STATUS.md`). The role's keys are not touched: to give the role back, issue it new
+    /// keys. Returns the revoked serial as hex.
+    pub fn revoke_role(&self, role: &str, reason: &str, now: Timestamp) -> Result<String> {
+        if !valid_name(role) {
+            return Err(KeystoreError::InvalidName);
+        }
+        let cert_path = self.home.join(ROLES_DIR).join(role).join(CERT);
+        if !exists(&cert_path, "role certificate")? {
+            return Err(KeystoreError::Corrupt("role certificate"));
+        }
+        let pem = String::from_utf8(read_checked(&cert_path, "role certificate")?)
+            .map_err(|_| KeystoreError::Corrupt("role certificate"))?;
+        let leaf = chain_from_pem(&pem)
+            .ok()
+            .and_then(|chain| chain.into_iter().next())
+            .ok_or(KeystoreError::Corrupt("role certificate"))?;
+        self.revoke_serial(leaf.serial, reason, now)
+    }
+
+    /// Revoke the certificate with `serial` (as `issue` printed it inside the certificate, or as
+    /// `revoke_role` returns it): sign a [`Revocation`] with the account key and publish it as
+    /// `revocations/<serial hex>.pem`. Returns the serial as hex. For a role whose certificate was
+    /// issued to a home that is not this one, where there is no certificate file to read.
+    pub fn revoke_serial(&self, serial: [u8; 16], reason: &str, now: Timestamp) -> Result<String> {
+        let revocation = Revocation::sign(
+            Revocation {
+                version: 1,
+                serial,
+                issuer_key_id: self.account().key_id,
+                issued_at: now,
+                reason: reason.chars().take(200).collect(),
+                signature: [0; 64],
+            },
+            &self.account_key,
+        );
+        let dir = self.home.join(REVOCATIONS_DIR);
+        ensure_dir(&dir, "revocations directory")?;
+        let serial_hex: String = serial.iter().map(|b| format!("{b:02x}")).collect();
+        replace(
+            &dir.join(format!("{serial_hex}.pem")),
+            revocation.to_pem().as_bytes(),
+            "revocation",
+        )?;
+        Ok(serial_hex)
+    }
+
     /// A sub-agent's certificate chain, issued by `role` with its own key (A3): `label` under
     /// `role`, so `worker` under `pm` is `worker.pm@<account>`, certifying `keys` for at most
     /// `permissions`. Leaf first, then `role`'s own chain, as a claim presents it. Refused
@@ -1052,6 +1107,61 @@ fn make_or_renew_role(home: &Path, role: &str, now: Timestamp) -> Result<()> {
 /// The account's name in `home`, whether or not the home holds the account key.
 pub fn account_name(home: &Path) -> Result<String> {
     read_account_name(home)
+}
+
+/// The revocations in a home's `revocations/` directory, as a [`RevocationLookup`]. Only a
+/// revocation signed by the account key counts; a file that does not parse, is not signed by the
+/// account key, or names another issuer is skipped (counted in `skipped`), so a stray or forged file
+/// can neither revoke a role nor break a claim.
+#[derive(Debug, Default)]
+pub struct AccountRevocations {
+    revoked: std::collections::HashSet<(String, [u8; 16])>,
+    /// Files in the directory that were not valid revocations by this account.
+    pub skipped: usize,
+}
+
+impl RevocationLookup for AccountRevocations {
+    fn is_revoked(&self, issuer_key_id: &str, serial: &[u8; 16]) -> bool {
+        self.revoked.contains(&(issuer_key_id.to_string(), *serial))
+    }
+}
+
+/// Read `home/revocations/` against `account_public`. A missing directory is no revocations. Any
+/// other read failure is an error, never "none": a claim must not pass because the list could not
+/// be read.
+pub fn load_revocations(home: &Path, account_public: &[u8; 32]) -> Result<AccountRevocations> {
+    let dir = home.join(REVOCATIONS_DIR);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AccountRevocations::default()),
+        Err(e) => {
+            return Err(KeystoreError::Io(
+                "revocations directory",
+                known_kind(e.kind()),
+            ));
+        }
+    };
+    let account_id = crate::sender_auth::key_id(account_public);
+    let mut out = AccountRevocations::default();
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| KeystoreError::Io("revocations directory", known_kind(e.kind())))?;
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("pem") {
+            continue;
+        }
+        let parsed = fs::read_to_string(&path)
+            .map_err(|e| KeystoreError::Io("revocation", known_kind(e.kind())))
+            .ok()
+            .and_then(|text| Revocation::from_pem(&text).ok());
+        match parsed {
+            Some(r) if r.issuer_key_id == account_id && r.verify_signature(account_public) => {
+                out.revoked.insert((r.issuer_key_id, r.serial));
+            }
+            _ => out.skipped += 1,
+        }
+    }
+    Ok(out)
 }
 
 fn load_account_key(path: &Path) -> Result<SigningKey> {

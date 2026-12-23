@@ -992,6 +992,19 @@ enum IdCommand {
         #[arg(long, default_value_t = 8)]
         days: i64,
     },
+    /// With the account key: revoke a role's certificate. A daemon on this home then refuses any
+    /// claim presenting it (a session already open lasts until it goes idle). Name the certificate by
+    /// `--role` (its certificate file in this home), or by `--serial` (32 hex digits, for a
+    /// certificate issued to another home). The role's keys are untouched: issue it new ones to
+    /// give it back.
+    Revoke {
+        #[arg(long, conflicts_with = "serial")]
+        role: Option<String>,
+        #[arg(long, value_name = "HEX")]
+        serial: Option<String>,
+        #[arg(long, default_value = "revoked by the account holder")]
+        reason: String,
+    },
     /// With the account key: have `--role`, which must hold role-admin, issue the sub-agent
     /// `--label` (so `worker` under `pm` is `worker.pm@account`) a certificate for its public keys
     /// (from `init-role`), and print the chain: the sub-agent's certificate, then the role's own.
@@ -1221,6 +1234,27 @@ fn run(cli: Cli) -> Result<(), MailError> {
                 days_long(days),
             )?;
             std::io::stdout().write_all(pem.as_bytes())?;
+        }
+        Command::Id(IdCommand::Revoke {
+            role,
+            serial,
+            reason,
+        }) => {
+            let store = Keystore::open(&home)?;
+            let now = synapse::time::Timestamp::now();
+            let done = match (role, serial) {
+                (Some(role), None) => store.revoke_role(&role, &reason, now)?,
+                (None, Some(serial)) => {
+                    let bytes = unhex32_16(&serial, "--serial")?;
+                    store.revoke_serial(bytes, &reason, now)?
+                }
+                _ => {
+                    return Err(MailError::Usage(
+                        "name the certificate with exactly one of --role or --serial".into(),
+                    ));
+                }
+            };
+            println!("revoked certificate: {done}");
         }
         Command::Id(IdCommand::Delegate {
             role,
@@ -1845,6 +1879,19 @@ fn percent_encode(text: &str) -> String {
 fn connect(home: &std::path::Path, role: &RoleArg) -> Result<Daemon, MailError> {
     check_role(role)?;
     Daemon::connect(home)
+}
+
+/// 32 hex digits as 16 bytes.
+fn unhex32_16(text: &str, flag: &str) -> Result<[u8; 16], MailError> {
+    let bad = || MailError::Usage(format!("{flag} must be 32 hex digits"));
+    if text.len() != 32 || !text.is_ascii() {
+        return Err(bad());
+    }
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
+    }
+    Ok(out)
 }
 
 fn check_role(role: &RoleArg) -> Result<(), MailError> {

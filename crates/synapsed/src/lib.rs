@@ -53,7 +53,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use synapse::certificate::{RevocationLookup, chain_from_pem};
+use synapse::certificate::chain_from_pem;
 use synapse::keystore::{Keystore, KeystoreError};
 use synapse::mailbox::{
     Acked, Depth, DurabilityClass, Enqueued, Envelope, Exhausted, MailConfig, MailError, MailStore,
@@ -687,13 +687,6 @@ async fn deliver_alerts(shared: Arc<Shared>, mut delivery: AlertDelivery) {
 pub struct Daemon {
     shared: Shared,
     alerts: Option<AlertDelivery>,
-}
-
-struct NoRevocations;
-impl RevocationLookup for NoRevocations {
-    fn is_revoked(&self, _issuer_key_id: &str, _serial: &[u8; 16]) -> bool {
-        false
-    }
 }
 
 impl Daemon {
@@ -1706,13 +1699,22 @@ fn claim_inner(
     }
     let (key_id, key) = (shared.account_key_id.clone(), shared.account_key);
     let lookup = move |kid: &str| (kid == key_id).then_some(key);
+    // The account holder's signed revocations (`synapse id revoke`), read on every claim so a new one
+    // takes effect without a restart. An unreadable list refuses the claim: never "no revocations".
+    let revoked = synapse::keystore::load_revocations(&shared.home, &key).map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "revocations_unavailable",
+            "the revocation list could not be read, so the claim was refused",
+        )
+    })?;
     // Held from the check to the insert below, so two first claims cannot both find the role free.
     // Nothing else holds this lock while taking another.
     let mut sessions = locked(&shared.sessions)?;
     if body.implicit {
         // Proven first: only the role's own key learns whether it is held.
         let now = Timestamp::now();
-        let id = Roles::claimant(&req, &lookup, &NoRevocations, now).map_err(MailError::Claim)?;
+        let id = Roles::claimant(&req, &lookup, &revoked, now).map_err(MailError::Claim)?;
         let mailbox = locked(&shared.mailbox)?;
         let held = sessions.values().any(|s| {
             s.global_id == id
@@ -1727,7 +1729,7 @@ fn claim_inner(
             ));
         }
     }
-    let grant = locked(&shared.mailbox)?.claim(&req, &lookup, &NoRevocations, Timestamp::now())?;
+    let grant = locked(&shared.mailbox)?.claim(&req, &lookup, &revoked, Timestamp::now())?;
 
     // Board 388: a sub-agent first claimed with a parent in its chain is visible to that parent and
     // the account holder only. The leaf's direct issuer is chain[1]; a chain of one was issued by
