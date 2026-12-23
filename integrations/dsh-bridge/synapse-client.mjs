@@ -34,6 +34,15 @@ export class SynapseCli {
         body: m.body ?? (m.body_b64 ? Buffer.from(m.body_b64, 'base64').toString('utf8') : null),
       }));
   }
+  /** The global ids this role can see (`role@account`), one per role. */
+  async list() {
+    const out = await this.#run(['list', '--role', this.role]);
+    return out
+      .split('\n')
+      .filter((l) => l.trim().startsWith('{'))
+      .map((l) => JSON.parse(l).global_id)
+      .filter((g) => typeof g === 'string');
+  }
   async ack(id) {
     const out = await this.#run(['ack', '--role', this.role, id]);
     return /outcome:\s*(removed|already)/i.test(out) ? true : Promise.reject(new Error(`ack of ${id}: ${out.trim()}`));
