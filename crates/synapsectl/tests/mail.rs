@@ -447,6 +447,68 @@ fn a_round_trip_between_two_roles() {
     );
 }
 
+/// `send --delivery fire_and_forget` is the daemon's one-shot delivery: leased once, never
+/// redelivered. Control: a normal send to the same role is redelivered after its lease lapses, so
+/// the wait below is long enough to see a redelivery if there were one.
+#[test]
+fn a_fire_and_forget_send_is_delivered_once_and_a_normal_one_is_redelivered() {
+    let home = Home::new();
+    home.ok(&["claim", "--role", "alpha"]);
+    home.ok(&["claim", "--role", "beta"]);
+    home.ok(&[
+        "send",
+        "--role",
+        "alpha",
+        "--to",
+        "beta",
+        "--delivery",
+        "fire_and_forget",
+        "once",
+    ]);
+    home.ok(&["send", "--role", "alpha", "--to", "beta", "again"]);
+
+    let first = json_lines(&home.ok(&["inbox", "--role", "beta", "--lease-secs", "5"]));
+    let bodies: Vec<&str> = first.iter().filter_map(|m| m["body"].as_str()).collect();
+    assert!(
+        bodies.contains(&"once") && bodies.contains(&"again"),
+        "{first:?}"
+    );
+
+    std::thread::sleep(std::time::Duration::from_secs(7));
+    let second = json_lines(&home.ok(&["inbox", "--role", "beta", "--lease-secs", "5"]));
+    let bodies: Vec<&str> = second.iter().filter_map(|m| m["body"].as_str()).collect();
+    assert_eq!(
+        bodies,
+        vec!["again"],
+        "only the normal send comes back: {second:?}"
+    );
+
+    // The sender is told nothing about the fire-and-forget one.
+    let alpha = json_lines(&home.ok(&["inbox", "--role", "alpha"]));
+    assert!(
+        alpha
+            .iter()
+            .all(|m| !m["body"].as_str().unwrap_or("").contains("once")),
+        "{alpha:?}"
+    );
+
+    let refused = home.run(&[
+        "send",
+        "--role",
+        "alpha",
+        "--to",
+        "beta",
+        "--delivery",
+        "sometimes",
+        "x",
+    ]);
+    assert_ne!(
+        refused.status.code(),
+        Some(0),
+        "an unknown delivery is refused"
+    );
+}
+
 /// The CLI fallback named in the channel's instructions for a lane whose ack tool is missing: it
 /// acks as the caller's own role only. Positive control: beta acks its own id and it leaves the
 /// inbox. Negative control: gamma, naming beta's id, is refused and the message stays.

@@ -80,6 +80,10 @@ enum Command {
         /// it and refuses a message that is not one). Default: undeclared, the soft lint.
         #[arg(long)]
         mode: Option<String>,
+        /// `normal` (the default: redelivered until acked, the sender is told if it never is) or
+        /// `fire_and_forget` (delivered once, never redelivered, nobody is told if it is not read).
+        #[arg(long, value_parser = ["normal", "fire_and_forget"], default_value = "normal")]
+        delivery: String,
         message: Option<String>,
     },
     /// Fetch waiting messages, one JSON object per line. Each stays leased until acked.
@@ -1340,6 +1344,7 @@ fn run(cli: Cli) -> Result<(), MailError> {
             to,
             id,
             mode,
+            delivery,
             message,
         } => {
             check_role(&role)?;
@@ -1367,6 +1372,10 @@ fn run(cli: Cli) -> Result<(), MailError> {
             let mut request = json!({"to": to, "message_id": id, "body_b64": encode_body(&body)});
             if let Some(mode) = mode {
                 request["mode"] = json!(mode);
+            }
+            // `normal` sends no field at all, so the daemon's default stays the only default.
+            if delivery == "fire_and_forget" {
+                request["delivery"] = json!({"mode": "fire_and_forget"});
             }
             let reply = daemon.call(&role.role, "/v1/send", Some(&request))?;
             let field = |name: &str| printable(reply[name].as_str().unwrap_or(""));

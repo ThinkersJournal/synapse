@@ -1,0 +1,1 @@
+Added: `synapse send --delivery normal|fire_and_forget`, the same choice as the MCP send field; `normal` stays the default, and a fire_and_forget message is delivered once and never alerts its sender.
