@@ -28,6 +28,7 @@ use crate::certificate::{AgentCertificate, Permission, chain_from_pem, chain_to_
 use crate::crypto::CryptoManager;
 use crate::sealing::SealingKeyPair;
 
+pub mod protect;
 pub mod trust_book;
 
 /// How long a role certificate is valid (PM-approved, spec §4 Q3).
@@ -73,6 +74,9 @@ pub enum KeystoreError {
     PermissionsTooOpen(&'static str),
     /// The item exists but does not parse.
     Corrupt(&'static str),
+    /// The key file is protected for another user or machine, or was damaged: the key folder was
+    /// copied from elsewhere. It is never read as plaintext and never overwritten.
+    KeyNotForThisUser(&'static str),
     /// The item could not be read or written.
     Io(&'static str, io::ErrorKind),
 }
@@ -130,6 +134,9 @@ impl KeystoreError {
                 KeystoreError::PermissionsTooOpen(known_item(item))
             }
             KeystoreError::Corrupt(item) => KeystoreError::Corrupt(known_item(item)),
+            KeystoreError::KeyNotForThisUser(item) => {
+                KeystoreError::KeyNotForThisUser(known_item(item))
+            }
             KeystoreError::Io(item, kind) => KeystoreError::Io(known_item(item), known_kind(*kind)),
         }
     }
@@ -167,6 +174,10 @@ impl fmt::Display for KeystoreError {
                 write!(f, "the {item} is accessible to more than its owner")
             }
             KeystoreError::Corrupt(item) => write!(f, "the {item} is corrupt"),
+            KeystoreError::KeyNotForThisUser(item) => write!(
+                f,
+                "the {item} is protected for another user or machine and cannot be opened here"
+            ),
             KeystoreError::Io(item, kind) => write!(f, "cannot access the {item}: {kind}"),
         }
     }
@@ -384,7 +395,7 @@ impl Keystore {
             let pem = key
                 .to_pkcs8_pem(LineEnding::LF)
                 .map_err(|_| KeystoreError::Corrupt("account key"))?;
-            if !write_new(&key_path, pem.as_bytes(), "account key")? {
+            if !write_secret_new(&key_path, pem.as_bytes(), "account key")? {
                 return Err(KeystoreError::AccountExists);
             }
             key
@@ -761,10 +772,8 @@ impl Keystore {
             ));
         }
         let key_path = self.home.join(ROLES_DIR).join(role).join(SIGNING_KEY);
-        let pem = read_checked(&key_path, "role signing key")?;
-        let pem =
-            std::str::from_utf8(&pem).map_err(|_| KeystoreError::Corrupt("role signing key"))?;
-        let signing_key = SigningKey::from_pkcs8_pem(pem)
+        let pem = read_secret(&key_path, "role signing key")?;
+        let signing_key = SigningKey::from_pkcs8_pem(&pem)
             .map_err(|_| KeystoreError::Corrupt("role signing key"))?;
         let mut sorted = permissions.to_vec();
         sorted.sort_by_key(Permission::as_str);
@@ -969,7 +978,7 @@ fn role_keys_in(home: &Path, role: &str) -> Result<(CryptoManager, RolePublicKey
         if !exists(&path, item)? {
             return Err(KeystoreError::NoRoleCertificate);
         }
-        String::from_utf8(read_checked(&path, item)?).map_err(|_| KeystoreError::Corrupt(item))
+        read_secret(&path, item)
     };
     crypto_from_pems(
         &read(SIGNING_KEY, "role signing key")?,
@@ -1055,9 +1064,8 @@ pub fn account_name(home: &Path) -> Result<String> {
 }
 
 fn load_account_key(path: &Path) -> Result<SigningKey> {
-    let pem = read_checked(path, "account key")?;
-    let pem = std::str::from_utf8(&pem).map_err(|_| KeystoreError::Corrupt("account key"))?;
-    SigningKey::from_pkcs8_pem(pem).map_err(|_| KeystoreError::Corrupt("account key"))
+    let pem = read_secret(path, "account key")?;
+    SigningKey::from_pkcs8_pem(&pem).map_err(|_| KeystoreError::Corrupt("account key"))
 }
 
 fn summary(account: &str, key: &SigningKey) -> AccountSummary {
@@ -1256,6 +1264,45 @@ mod windows_acl {
     }
 }
 
+/// Store a private key wrapped by the operating system (`protect`), create-only like `write_new`.
+fn write_secret_new(path: &Path, pem: &[u8], item: &'static str) -> Result<bool> {
+    let stored = protect::protect(pem, item).map_err(protect_err(item))?;
+    write_new(path, &stored, item)
+}
+
+fn protect_err(item: &'static str) -> impl Fn(protect::ProtectError) -> KeystoreError {
+    move |e| match e {
+        protect::ProtectError::NotProtected => KeystoreError::Corrupt(item),
+        protect::ProtectError::CannotUnwrap => KeystoreError::KeyNotForThisUser(item),
+        protect::ProtectError::Unavailable(kind) => KeystoreError::Io(item, known_kind(kind)),
+    }
+}
+
+/// Read a private key file as PEM text. A protected file is unwrapped; a plaintext one (written
+/// before keys were protected) is migrated in place: wrapped, the plaintext overwritten and replaced,
+/// then read back and unwrapped, and only then returned. Never returns on a migration that did not read
+/// back.
+fn read_secret(path: &Path, item: &'static str) -> Result<String> {
+    let bytes = read_checked(path, item)?;
+    if protect::is_protected(&bytes) {
+        let plain = protect::unprotect(&bytes, item).map_err(protect_err(item))?;
+        return String::from_utf8(plain).map_err(|_| KeystoreError::Corrupt(item));
+    }
+    let pem = String::from_utf8(bytes).map_err(|_| KeystoreError::Corrupt(item))?;
+    let stored = protect::protect(pem.as_bytes(), item).map_err(protect_err(item))?;
+    // Prove the wrapped form opens before the plaintext is touched.
+    if protect::unprotect(&stored, item).map_err(protect_err(item))? != pem.as_bytes() {
+        return Err(KeystoreError::Corrupt(item));
+    }
+    protect::scrub(path).map_err(io_err(item))?;
+    replace(path, &stored, item)?;
+    let back = fs::read(path).map_err(io_err(item))?;
+    if protect::unprotect(&back, item).map_err(protect_err(item))? != pem.as_bytes() {
+        return Err(KeystoreError::Corrupt(item));
+    }
+    Ok(pem)
+}
+
 /// Check permissions, then read.
 fn read_checked(path: &Path, item: &'static str) -> Result<Vec<u8>> {
     check_owner_only(path, item)?;
@@ -1270,9 +1317,9 @@ fn load_or_create(
     make: impl FnOnce() -> Result<String>,
 ) -> Result<String> {
     if !exists(path, item)? {
-        write_new(path, make()?.as_bytes(), item)?;
+        write_secret_new(path, make()?.as_bytes(), item)?;
     }
-    String::from_utf8(read_checked(path, item)?).map_err(|_| KeystoreError::Corrupt(item))
+    read_secret(path, item)
 }
 
 /// Write `bytes` to a fresh owner-only `.tmp-` sibling of `path` and sync it.

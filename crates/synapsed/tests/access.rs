@@ -134,8 +134,11 @@ async fn claim(d: &Running, role: &str) -> String {
 /// Claim `worker.pm@acct`, whose certificate was issued by `pm@acct` (two links, board 388): the
 /// root is pm's certificate from the account key, the leaf is signed by pm's key.
 async fn claim_sub_agent_of_pm(d: &Running) -> String {
-    let pem =
-        std::fs::read_to_string(d.home.path().join("account").join("account.key.pem")).unwrap();
+    let stored = std::fs::read(d.home.path().join("account").join("account.key.pem")).unwrap();
+    let pem = String::from_utf8(
+        synapse::keystore::protect::unprotect(&stored, "account key").expect("unwrap"),
+    )
+    .unwrap();
     let account_key = {
         use ed25519_dalek::pkcs8::DecodePrivateKey;
         SigningKey::from_pkcs8_pem(&pem).expect("account key")

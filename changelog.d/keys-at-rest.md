@@ -1,0 +1,1 @@
+Changed: account and role private keys are stored wrapped by the OS (DPAPI on Windows, AES-256-GCM under a wrap key file elsewhere); plaintext keys migrate in place on first load, and a key copied to another account is refused (docs/KEYS-AT-REST.md).

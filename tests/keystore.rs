@@ -586,8 +586,7 @@ fn a_delegated_certificate_cannot_widen_its_parent() {
     ));
 
     // And a certificate forged with pm's own key to be wider is refused by the chain rules.
-    let pem = std::fs::read_to_string(dir.path().join("roles").join("pm").join("signing.key.pem"))
-        .unwrap();
+    let pem = key_pem(&dir.path().join("roles").join("pm").join("signing.key.pem"));
     let pm_key = {
         use ed25519_dalek::pkcs8::DecodePrivateKey;
         ed25519_dalek::SigningKey::from_pkcs8_pem(&pem).unwrap()
@@ -661,9 +660,7 @@ fn a_sub_agent_home_installs_its_chain_and_loads_it() {
     let chain = synapse::certificate::chain_from_pem(&pem).unwrap();
     let pm_key = {
         use ed25519_dalek::pkcs8::DecodePrivateKey;
-        let text =
-            std::fs::read_to_string(_dir.path().join("roles").join("pm").join("signing.key.pem"))
-                .unwrap();
+        let text = key_pem(&_dir.path().join("roles").join("pm").join("signing.key.pem"));
         ed25519_dalek::SigningKey::from_pkcs8_pem(&text).unwrap()
     };
     let mut renamed = chain[0].clone();
@@ -757,4 +754,90 @@ fn a_sub_agent_home_installs_its_chain_and_loads_it() {
         Keystore::install_role_certificate(sub_home.path(), "worker", &from_abroad),
         Err(KeystoreError::Corrupt(_))
     ));
+}
+
+/// A private key file's PEM: key files are stored wrapped by the operating system, so a test that needs
+/// the key itself unwraps it the way the keystore does.
+fn key_pem(path: &std::path::Path) -> String {
+    let stored = std::fs::read(path).unwrap();
+    let item = if path.ends_with("account.key.pem") {
+        "account key"
+    } else {
+        "role signing key"
+    };
+    String::from_utf8(synapse::keystore::protect::unprotect(&stored, item).expect("unwrap"))
+        .unwrap()
+}
+
+#[test]
+fn keys_are_stored_wrapped_never_as_plain_pem() {
+    let dir = tempfile::tempdir().unwrap();
+    Keystore::init_account(dir.path(), "acct").unwrap();
+    let store = Keystore::open(dir.path()).unwrap();
+    store.role("alpha", Timestamp::now()).unwrap();
+    for path in [
+        dir.path().join("account").join("account.key.pem"),
+        dir.path()
+            .join("roles")
+            .join("alpha")
+            .join("signing.key.pem"),
+        dir.path()
+            .join("roles")
+            .join("alpha")
+            .join("sealing.key.pem"),
+    ] {
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(synapse::keystore::protect::is_protected(&bytes), "{path:?}");
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("PRIVATE KEY"),
+            "{path:?}"
+        );
+    }
+    // Control: the daemon-side load still works from the wrapped files.
+    assert!(Keystore::open(dir.path()).is_ok());
+}
+
+#[test]
+fn a_plaintext_key_is_migrated_in_place_and_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    Keystore::init_account(dir.path(), "acct").unwrap();
+    let path = dir.path().join("account").join("account.key.pem");
+    // Put the old plaintext form back, as a home made before keys were wrapped would hold it.
+    let plain = key_pem(&path);
+    std::fs::write(&path, &plain).unwrap();
+    assert!(plain.contains("PRIVATE KEY"));
+    let before = Keystore::open(dir.path()).unwrap().account_public_key();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(
+        synapse::keystore::protect::is_protected(&bytes),
+        "no plaintext remains"
+    );
+    assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE KEY"));
+    // It still signs: the same account opens again and gives the same key.
+    assert_eq!(
+        Keystore::open(dir.path()).unwrap().account_public_key(),
+        before
+    );
+}
+
+#[test]
+fn a_key_that_will_not_unwrap_is_refused_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    Keystore::init_account(dir.path(), "acct").unwrap();
+    let path = dir.path().join("account").join("account.key.pem");
+    // What a key folder copied from another user or machine looks like: wrapped, but not for us.
+    let mut stored = std::fs::read(&path).unwrap();
+    let last = stored.len() - 4;
+    stored[last] = if stored[last] == b'A' { b'B' } else { b'A' };
+    std::fs::write(&path, &stored).unwrap();
+    let err = Keystore::open(dir.path()).err().expect("must refuse");
+    assert!(
+        matches!(err, KeystoreError::KeyNotForThisUser("account key")),
+        "{err:?}"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        stored,
+        "the file was not rewritten"
+    );
 }
