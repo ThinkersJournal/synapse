@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
-### Added (rc.303): the daemon refuses a claim whose certificate the account holder revoked (synapse id revoke)
-
-The claim path passed no revocations at all. It now reads the account holder's signed revocations from <home>/revocations/ on every claim, so a new one takes effect without a restart: `synapse id revoke --role <r>` (or `--serial <hex>`) signs one with the account key. A file that is not a valid revocation by this account is ignored; an unreadable list refuses the claim (503 revocations_unavailable) instead of passing it. A session that is already open keeps working until it goes idle: that gap is ROADMAP row 67. Also fixes the stale status line of docs/ACCESS_CONTROL_DESIGN.md.
-
 ### Changed (rc.302): take persistant, persistant-kv and persistant-sqlx 0.30
 
 synapse-mailbox-persistant moves the three persistant crates from 0.28 to 0.30 (unisql 0.29 to 0.36 follows in the lock). No source change was needed: the workspace type-checks, and the crate's own tests pass. Replaces the three dependabot PRs, which cannot pass one at a time.
