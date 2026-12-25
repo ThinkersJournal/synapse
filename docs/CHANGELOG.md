@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Fixed (rc.303): the build passes on Rust 1.101 (clippy items_after_test_module in mdns_enhanced.rs)
+
+Rust 1.101's clippy flags the items that follow the test module in `src/transport/mdns_enhanced.rs`, and CI builds with `-D warnings`, so "Build and Test" failed on every branch. One `#[allow(clippy::items_after_test_module)]` on that module; no behaviour change. `cargo clippy --locked -p synapse --lib --tests -- -D warnings` is clean.
+
 ### Changed (rc.302): take persistant, persistant-kv and persistant-sqlx 0.30
 
 synapse-mailbox-persistant moves the three persistant crates from 0.28 to 0.30 (unisql 0.29 to 0.36 follows in the lock). No source change was needed: the workspace type-checks, and the crate's own tests pass. Replaces the three dependabot PRs, which cannot pass one at a time.
