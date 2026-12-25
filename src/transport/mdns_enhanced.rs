@@ -764,6 +764,8 @@ pub mod utils {
     }
 }
 
+// The test module sits mid-file by history; clippy 1.101 flags the items after it.
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;
