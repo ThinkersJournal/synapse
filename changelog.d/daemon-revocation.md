@@ -1,0 +1,3 @@
+Added: the daemon refuses a claim whose certificate the account holder revoked (synapse id revoke)
+
+The claim path passed no revocations at all. It now reads the account holder's signed revocations from <home>/revocations/ on every claim, so a new one takes effect without a restart: `synapse id revoke --role <r>` (or `--serial <hex>`) signs one with the account key. A file that is not a valid revocation by this account is ignored; an unreadable list refuses the claim (503 revocations_unavailable) instead of passing it. A session that is already open keeps working until it goes idle: that gap is ROADMAP row 67. Also fixes the stale status line of docs/ACCESS_CONTROL_DESIGN.md.

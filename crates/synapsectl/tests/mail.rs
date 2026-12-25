@@ -478,6 +478,35 @@ fn the_cli_ack_fallback_acts_as_the_callers_own_role_only() {
     assert!(json_lines(&home.ok(&["inbox", "--role", "beta"])).is_empty());
 }
 
+/// `synapse id revoke` signs a revocation with the account key into `revocations/`; it needs exactly
+/// one of `--role` and `--serial`, and refuses a role that has no certificate here.
+#[test]
+fn id_revoke_writes_a_signed_revocation_and_wants_exactly_one_target() {
+    let home = Home::new();
+    home.ok(&["claim", "--role", "alpha"]);
+    let out = home.ok(&["id", "revoke", "--role", "alpha", "--reason", "test"]);
+    let serial = line(&out, "revoked certificate");
+    assert_eq!(serial.len(), 32, "{out}");
+    assert!(
+        home.path()
+            .join("revocations")
+            .join(format!("{serial}.pem"))
+            .exists()
+    );
+    let by_serial = home.ok(&["id", "revoke", "--serial", &"ab".repeat(16)]);
+    assert!(by_serial.contains(&"ab".repeat(16)), "{by_serial}");
+    // Negative controls: neither target, both targets, a role with no certificate, a bad serial.
+    for args in [
+        vec!["id", "revoke"],
+        vec!["id", "revoke", "--role", "alpha", "--serial", "00"],
+        vec!["id", "revoke", "--role", "nobody"],
+        vec!["id", "revoke", "--serial", "xyz"],
+    ] {
+        let out = home.run(&args);
+        assert_ne!(out.status.code(), Some(0), "{args:?}: {out:?}");
+    }
+}
+
 /// Row 41 V2: the id the CLI makes for a send is short (`<start>-<pid>-<n>` in base 36), not a UUID.
 #[test]
 fn a_send_without_an_id_gets_a_short_one() {
