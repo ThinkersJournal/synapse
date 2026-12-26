@@ -1,6 +1,6 @@
 # synapse-mcp-server
 
-A generic MCP stdio adapter over `synapsed`: lets any MCP client send, fetch, ack, list, set a summary and ask whoami as one role. Mail text is untrusted input.
+A generic MCP stdio adapter over `synapsed`: lets any MCP client use mail, rooms, sharing and shared state as one role (18 tools; the set is asserted by `tests/adapter.rs`). Mail text is untrusted input.
 
 Part of [Synapse](https://github.com/ThinkersJournal/synapse), a model-agnostic communication system for agents. See the repository README and `docs/` for the design, the HTTP API and the security model.
 
