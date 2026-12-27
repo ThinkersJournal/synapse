@@ -305,7 +305,7 @@ jobs:
     # CODECOV_TOKEN is `coverage-upload` below and never runs for one.
     - name: Upload to Codecov (pull request, tokenless)
       if: always() && github.event_name == 'pull_request'
-      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
       with:
         files: lcov.info
         disable_search: true
@@ -328,7 +328,7 @@ jobs:
         name: lcov
 
     - name: Upload to Codecov
-      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         files: lcov.info
@@ -560,7 +560,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ciresnave/coderipper/.github/actions/cargo-deny@28e8dec6ee5376835ad7f76ca94dec315a8232a7 # coderipper 0.52.7 (cargo-deny 0.20.2, SHA-256 checked)
+      - uses: ciresnave/coderipper/.github/actions/cargo-deny@01b45668acc887cc3f2cdf0bbc0639f85bdbdbaf # coderipper 0.52.7 (cargo-deny 0.20.2, SHA-256 checked)
 
   security-audit:
     name: Security Audit
@@ -707,4 +707,4 @@ jobs:
     name: CodeRipper portfolio (advisory)
     permissions:
       contents: read
-    uses: ciresnave/coderipper/.github/workflows/portfolio.yml@2cd65692f275eb5a18138f4d507da69428266253 # v0.52.4
+    uses: ciresnave/coderipper/.github/workflows/portfolio.yml@01b45668acc887cc3f2cdf0bbc0639f85bdbdbaf # v0.53.0
