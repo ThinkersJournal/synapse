@@ -1,6 +1,6 @@
 # Access control: who may see and message whom (design note, no code)
 
-Status: proposal v2, read at `origin/main` f8d155d (rc.208). Rewritten 2026-11-06 after CireSnave ruled board 384 (verbatim in 3.0). Nothing here is built.
+Status: proposal v2, read at `origin/main` f8d155d (rc.208). Rewritten 2026-11-06 after CireSnave ruled board 384 (verbatim in 3.0). **Partly built since** (checked 2026-12-23 at `origin/main` 1a95a37f): the grants of section 3 (`crates/synapsed/src/access.rs`: actions see, send, join, post, create-room, manage-room, grant, edit-rule; objects `agent:<role>@<account>`; used by send at `crates/synapsed/src/lib.rs:1934-1956`) are built and enforced inside one account. Not built: cross-account rules, hierarchy and the remote engine; see `docs/REMOTE-AUTH-STATUS.md`. The text below is the 2026-11-06 proposal and is not rewritten.
 Claims carry a file:line or commit. "Not found" claims say what was searched.
 
 ## 1. The requirement: where it was written, and why the daemon never got it
