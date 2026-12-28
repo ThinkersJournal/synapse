@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 6.0.0 release-candidate series
 
+### Added (rc.304): the daemon refuses a claim whose certificate the account holder revoked (synapse id revoke)
+
+The daemon reads the account holder's signed revocations from <home>/revocations/ on every claim, so a new one takes effect without a restart: `synapse id revoke --role <r>` (or `--serial <hex>`) signs one with the account key. A file that is not a valid revocation by this account is ignored; an unreadable list or file refuses the claim (503 revocations_unavailable) instead of passing it. A session that is already open keeps working until it goes idle: that gap is ROADMAP row 67. Also fixes the stale status line of docs/ACCESS_CONTROL_DESIGN.md.
+
 ### Fixed (rc.303): the build passes on Rust 1.101 (clippy items_after_test_module in mdns_enhanced.rs)
 
 Rust 1.101's clippy flags the items that follow the test module in `src/transport/mdns_enhanced.rs`, and CI builds with `-D warnings`, so "Build and Test" failed on every branch. One `#[allow(clippy::items_after_test_module)]` on that module; no behaviour change. `cargo clippy --locked -p synapse --lib --tests -- -D warnings` is clean.
