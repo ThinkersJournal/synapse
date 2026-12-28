@@ -136,6 +136,12 @@ async fn a_forged_or_stray_revocation_file_revokes_nothing() {
 
     let dir = d.home.path().join("revocations");
     std::fs::create_dir_all(&dir).unwrap();
+    // The keystore refuses to write into a directory others can read.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     // Names the account as issuer, but signed by another key.
     let other = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
     let forged = Revocation::sign(
@@ -175,6 +181,21 @@ async fn an_unreadable_revocation_list_refuses_the_claim_instead_of_passing_it()
     );
     // A file where the directory should be: not "none", unreadable.
     std::fs::write(d.home.path().join("revocations"), "x").unwrap();
+    let (status, body) = try_claim(&d, "alpha").await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["error"], "revocations_unavailable", "{body}");
+}
+
+#[tokio::test]
+async fn an_unreadable_revocation_file_refuses_the_claim_instead_of_skipping_it() {
+    let d = start(&[]).await;
+    assert_eq!(
+        try_claim(&d, "alpha").await.0,
+        200,
+        "control: no list, claim passes"
+    );
+    // A directory named like a revocation: listed, but not readable as a file.
+    std::fs::create_dir_all(d.home.path().join("revocations").join("damaged.pem")).unwrap();
     let (status, body) = try_claim(&d, "alpha").await;
     assert_eq!(status, 503, "{body}");
     assert_eq!(body["error"], "revocations_unavailable", "{body}");

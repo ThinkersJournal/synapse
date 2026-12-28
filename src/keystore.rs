@@ -1150,10 +1150,16 @@ pub fn load_revocations(home: &Path, account_public: &[u8; 32]) -> Result<Accoun
         if path.extension().and_then(|e| e.to_str()) != Some("pem") {
             continue;
         }
-        let parsed = fs::read_to_string(&path)
-            .map_err(|e| KeystoreError::Io("revocation", known_kind(e.kind())))
+        // A file that cannot be read may be a genuine revocation: refuse, never skip it. Only
+        // one removed since the listing is gone on purpose.
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(KeystoreError::Io("revocation", known_kind(e.kind()))),
+        };
+        let parsed = std::str::from_utf8(&bytes)
             .ok()
-            .and_then(|text| Revocation::from_pem(&text).ok());
+            .and_then(|text| Revocation::from_pem(text).ok());
         match parsed {
             Some(r) if r.issuer_key_id == account_id && r.verify_signature(account_public) => {
                 out.revoked.insert((r.issuer_key_id, r.serial));
