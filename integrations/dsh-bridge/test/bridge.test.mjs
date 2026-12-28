@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { frameMessage, escapeText } from '../frame.mjs';
 import { Spool } from '../spool.mjs';
 import { Bridge } from '../bridge.mjs';
+import { childEnv } from '../synapse-client.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'dshbridge-'));
 
@@ -47,8 +48,9 @@ test('spool-then-ack: the message is on disk before it is acked, and a failed ac
   await b.tick();
   assert.equal(client.acked.length, 0);
   assert.equal(injected.length, 1, 'delivered even though the ack failed');
-  // The daemon redelivers the unacked message: the spool does not double it.
+  // The daemon redelivers the unacked message: it is not given to the model a second time.
   await b.tick();
+  assert.equal(injected.length, 1, 'no second injection');
   assert.equal(readdirSync(dir).filter((f) => f.endsWith('.json')).length, 0, 'cleared after injection');
 });
 
@@ -97,4 +99,22 @@ test('synapse_send is rate limited and size limited', async () => {
   await assert.rejects(b.send({ to: 'x@acct', content: '123456' }), /too large/);
   t = 61_000;
   await b.send({ to: 'x@acct', content: 'd' });
+});
+
+test('a poll that starts while one is running does nothing', async () => {
+  const client = fake([{ id: 'a@acct/3', from: 'a@acct', body: 'slow' }]);
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const injected = [];
+  const b = new Bridge({ client, spool: new Spool(tmp()), inject: async (m) => { injected.push(m); await gate; } });
+  const first = b.tick();
+  const second = b.tick();
+  release();
+  await Promise.all([first, second]);
+  assert.equal(injected.length, 1);
+});
+
+test('the CLI child does not get the host environment', () => {
+  const env = childEnv({ Path: 'p', SYNAPSE_HOME: 'h', SYNAPSE_NO_AUTOSTART: '1', HOST_TOKEN: 'sentinel' });
+  assert.deepEqual(env, { Path: 'p', SYNAPSE_HOME: 'h', SYNAPSE_NO_AUTOSTART: '1' });
 });

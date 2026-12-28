@@ -7,7 +7,7 @@ gives the agent one tool, `synapse_send`, limited to lanes you name. Design and 
 
 ## What it does not do (the rules)
 
-- It opens **no port**. It reads **no DSH token and no secret**; the only environment it passes on is `SYNAPSE_HOME`.
+- It opens **no port**. It reads **no DSH token and no secret**; the `synapse` CLI it runs gets only the `SYNAPSE_*` variables and the platform basics (path, home and temp folders), not the rest of the host's environment.
 - The role's key stays in the role's own directory; the `synapse` CLI proves it to the loopback daemon.
 - Mail text is escaped (control characters, bidi and zero-width characters, `<` and `>`) and framed as untrusted;
   the sender shown is the daemon's `from`, written by this code, never read out of the body.

@@ -22,6 +22,16 @@ export class Bridge {
   }
   /** One pass: take new mail into the spool and ack it, then deliver what the spool holds. */
   async tick() {
+    // The timer does not wait for a slow pass: a second one would deliver the same entry.
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.#pass();
+    } finally {
+      this.ticking = false;
+    }
+  }
+  async #pass() {
     let leased = [];
     try {
       leased = await this.client.fetch(10);
@@ -32,6 +42,7 @@ export class Bridge {
       this.spool.add(m); // durable first
       try {
         await this.client.ack(m.id); // only then ack; a failed ack leaves it to be redelivered, and `add` dedupes
+        this.spool.acked(m.id);
         this.audit({ dir: 'in', from: m.from, id: m.id, result: 'spooled-acked' });
       } catch (e) {
         this.audit({ dir: 'in', from: m.from, id: m.id, result: 'ack-failed', error: String(e.message).slice(0, 200) });

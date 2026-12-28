@@ -4,12 +4,18 @@
 // daemon. The role is fixed at construction; no call names another role to act as.
 import { execFile } from 'node:child_process';
 
+// What the CLI needs to run and find its home. Anything else in the host's environment (its tokens)
+// stays in the host.
+const PASSED = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'HOME', 'USERPROFILE', 'USERNAME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR', 'XDG_RUNTIME_DIR']);
+export const childEnv = (env) =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => PASSED.has(k.toUpperCase()) || k.startsWith('SYNAPSE_')));
+
 export class SynapseCli {
   constructor({ role, bin = 'synapse', env = process.env, timeoutMs = 20_000 }) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(role ?? '')) throw new Error('role must be [A-Za-z0-9_-], 1 to 64');
     this.role = role;
     this.bin = bin;
-    this.env = { ...env, SYNAPSE_ROLE: role };
+    this.env = { ...childEnv(env), SYNAPSE_ROLE: role };
     this.timeoutMs = timeoutMs;
   }
   #run(args, input) {

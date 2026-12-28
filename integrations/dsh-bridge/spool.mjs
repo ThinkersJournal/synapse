@@ -13,7 +13,11 @@ export class Spool {
     mkdirSync(dir, { recursive: true });
   }
   has(id) {
-    return existsSync(join(this.dir, `${name(id)}.json`));
+    return existsSync(join(this.dir, `${name(id)}.json`)) || existsSync(join(this.dir, `${name(id)}.unacked`));
+  }
+  /** The daemon has the ack, so it will not redeliver: nothing left to remember. */
+  acked(id) {
+    this.#remove(`${name(id)}.unacked`);
   }
   /** Stores the message once; a second `add` of the same id changes nothing. Returns true when new. */
   add(msg) {
@@ -28,6 +32,9 @@ export class Spool {
       closeSync(fd);
     }
     renameSync(tmp, final);
+    // Outlives `done` until the ack lands, so a redelivery of an unacked message is not given twice.
+    // Written after the entry: a crash in between costs a repeat, never a lost message.
+    writeFileSync(join(this.dir, `${name(msg.id)}.unacked`), '');
     return true;
   }
   /** Entries still to hand to the model, oldest first. A half-written temporary file is ignored. */
@@ -38,8 +45,11 @@ export class Spool {
       .sort((a, b) => a.spooled_at - b.spooled_at);
   }
   done(id) {
+    this.#remove(`${name(id)}.json`);
+  }
+  #remove(file) {
     try {
-      unlinkSync(join(this.dir, `${name(id)}.json`));
+      unlinkSync(join(this.dir, file));
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }

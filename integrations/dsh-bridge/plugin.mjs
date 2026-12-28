@@ -3,8 +3,8 @@
 // description, not run against DSH. Everything that is not Cordis lives in bridge.mjs and is tested.
 //
 // What it must NOT do (rules of this integration): open a listening port; read, store or print the DSH
-// token or any secret; give mail to the model as a turn from the human user. It reads one thing from the
-// environment, SYNAPSE_HOME, and passes it to the `synapse` CLI.
+// token or any secret; give mail to the model as a turn from the human user. The `synapse` CLI gets only
+// what it needs to run from the environment (see `childEnv`).
 import { join } from 'node:path';
 import { Bridge } from './bridge.mjs';
 import { Spool } from './spool.mjs';
