@@ -2,7 +2,7 @@
 [sup016]
 gate = true
 licence = "MIT OR Apache-2.0"
-extensions = [".rs", ".py", ".ps1", ".sh", ".sql"]
+extensions = [".rs", ".py", ".ps1", ".sh", ".sql", ".mjs"]
 min_files = 120
 copyright_expected = []
 
